@@ -12,6 +12,7 @@ LANGUAGE_MODEL_OBJ := $(BUILD)/language_model.o
 DATA_OBJ := $(BUILD)/data.o
 TRAINER_OBJ := $(BUILD)/trainer.o
 RISCV_OBJ := $(BUILD)/riscv_backend.o
+EXPERTS_OBJ := $(BUILD)/experts.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
@@ -20,7 +21,7 @@ RISCV_CXX ?= riscv64-linux-gnu-g++
 
 .PHONY: all clean test imgui cuda riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -49,6 +50,9 @@ $(TRAINER_OBJ): src/trainer.cpp include/nism/trainer.hpp include/nism/data.hpp i
 $(RISCV_OBJ): src/riscv_backend.cpp include/nism/riscv_backend.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(EXPERTS_OBJ): src/experts.cpp include/nism/experts.hpp include/nism/training.hpp include/nism/tensor.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/nism-info: tools/nism-info.cpp $(CORE_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
@@ -73,6 +77,9 @@ $(BUILD)/trainer-test: tests/trainer_test.cpp $(TRAINER_OBJ) $(DATA_OBJ) $(LANGU
 $(BUILD)/riscv-backend-test: tests/riscv_backend_test.cpp $(RISCV_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
+$(BUILD)/experts-test: tests/experts_test.cpp $(EXPERTS_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
 $(BUILD)/train-linear: examples/train_linear.cpp $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
@@ -94,7 +101,7 @@ $(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OB
 $(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/training-test
@@ -102,6 +109,7 @@ test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/la
 	$(BUILD)/data-test
 	$(BUILD)/trainer-test
 	$(BUILD)/riscv-backend-test
+	$(BUILD)/experts-test
 	$(BUILD)/nism-studio
 	$(BUILD)/studio-execution-test
 

@@ -144,4 +144,4 @@ El prototipo se considera listo cuando:
 - el forward CPU y CUDA producen logits con una diferencia numérica acotada;
 - la variante cuantizada conserva una calidad aceptable frente a FP16.
 
-Esta receta describe el diseño objetivo. El Trainer actual todavía entrena `LanguageModel` denso; el siguiente módulo de arquitectura debe añadir `ExpertRouter`, `ExpertCellBank` y la pérdida auxiliar de balance.
+`ExpertRouter` y `ExpertCellBank` ya están disponibles en `include/nism/experts.hpp`. `ExpertCellBank` acepta módulos compatibles con forma `[tokens, hidden]`, conserva el grafo de autograd de los expertos y expone `last_routes()`, `token_counts()` y `load_balance_loss()`. El Trainer todavía necesita una integración específica para sumar la pérdida auxiliar del router al objetivo principal.

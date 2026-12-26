@@ -12,8 +12,10 @@ El backend CUDA incluye ahora:
 - `batched_matmul`: `C[b,m,n] = A[b,m,k] * B[k,n]` en memoria row-major, con bloques `16×16` y memoria compartida para reutilizar tiles de `A` y `B`.
 - `batched_softmax_rows`: softmax estable numéricamente por cada fila `[B, M, N]`.
 - `batched_rms_norm`: normalización RMS por cada fila `[B, M, N]`.
+- `cuda_runtime::DeviceBuffer`: memoria device con ownership RAII, `upload()` y `download()`.
+- `cuda_runtime::Stream`: stream no bloqueante con sincronización explícita.
 
-Los kernels comparten el layout row-major de las primitivas CPU y están preparados para sustituir las proyecciones y normalizaciones de la ruta fused cuando el runtime gestione memoria device y streams. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. Actualmente son primitivas CUDA sin backward integrado; la siguiente capa deberá añadir almacenamiento device, streams, sincronización explícita y autograd CUDA.
+Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. Todavía falta conectar esta capa al almacenamiento de `Tensor` y al backward CUDA.
 
 Compilación:
 

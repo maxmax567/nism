@@ -12,7 +12,8 @@ void ternary_matvec(
     float* output,
     int rows,
     int cols,
-    float scale);
+    float scale,
+    void* stream = nullptr);
 
 // Batched row-major matrix multiplication: C[b,m,n] = A[b,m,k] * B[k,n].
 void batched_matmul(
@@ -22,9 +23,10 @@ void batched_matmul(
     int batch,
     int rows,
     int inner,
-    int cols);
+    int cols,
+    void* stream = nullptr);
 
-void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols);
-void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon);
+void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols, void* stream = nullptr);
+void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon, void* stream = nullptr);
 
 } // namespace nism::cuda_backend

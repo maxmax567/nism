@@ -39,13 +39,14 @@ void ternary_matvec(
     float* output,
     int rows,
     int cols,
-    float scale) {
+    float scale,
+    void* stream) {
     if (!weights || !input || !output || rows <= 0 || cols <= 0) {
         throw std::invalid_argument("nism cuda: invalid ternary_matvec arguments");
     }
     const int threads = 128;
     const int blocks = (rows + threads - 1) / threads;
-    ternary_matvec_kernel<<<blocks, threads>>>(weights, input, output, rows, cols, scale);
+    ternary_matvec_kernel<<<blocks, threads, 0, static_cast<cudaStream_t>(stream)>>>(weights, input, output, rows, cols, scale);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }

@@ -27,12 +27,12 @@ __global__ void rms_kernel(const float* input, float* output, int batch, int row
 }
 void check(cudaError_t error) { if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error)); }
 }
-void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols) {
+void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols, void* stream) {
     if (!input || !output || batch <= 0 || rows <= 0 || cols <= 0) throw std::invalid_argument("nism cuda: invalid batched_softmax_rows arguments");
-    softmax_kernel<<<(batch * rows + 255) / 256, 256>>>(input, output, batch, rows, cols); check(cudaGetLastError());
+    softmax_kernel<<<(batch * rows + 255) / 256, 256, 0, static_cast<cudaStream_t>(stream)>>>(input, output, batch, rows, cols); check(cudaGetLastError());
 }
-void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon) {
+void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon, void* stream) {
     if (!input || !output || batch <= 0 || rows <= 0 || cols <= 0 || epsilon <= 0.0f) throw std::invalid_argument("nism cuda: invalid batched_rms_norm arguments");
-    rms_kernel<<<(batch * rows + 255) / 256, 256>>>(input, output, batch, rows, cols, epsilon); check(cudaGetLastError());
+    rms_kernel<<<(batch * rows + 255) / 256, 256, 0, static_cast<cudaStream_t>(stream)>>>(input, output, batch, rows, cols, epsilon); check(cudaGetLastError());
 }
 } // namespace nism::cuda_backend

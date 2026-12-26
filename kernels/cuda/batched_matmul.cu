@@ -41,13 +41,13 @@ __global__ void batched_matmul_kernel(
 }
 } // namespace
 
-void batched_matmul(const float* a, const float* b, float* c, int batch, int rows, int inner, int cols) {
+void batched_matmul(const float* a, const float* b, float* c, int batch, int rows, int inner, int cols, void* stream) {
     if (!a || !b || !c || batch <= 0 || rows <= 0 || inner <= 0 || cols <= 0) {
         throw std::invalid_argument("nism cuda: invalid batched_matmul arguments");
     }
     const dim3 block(kTile, kTile, 1);
     const dim3 grid((cols + kTile - 1) / kTile, (rows + kTile - 1) / kTile, batch);
-    batched_matmul_kernel<<<grid, block>>>(a, b, c, batch, rows, inner, cols);
+    batched_matmul_kernel<<<grid, block, 0, static_cast<cudaStream_t>(stream)>>>(a, b, c, batch, rows, inner, cols);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }

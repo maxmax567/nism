@@ -10,6 +10,12 @@ namespace nism {
 Trainer::Trainer(Module& model, AdamW& optimizer, TrainConfig config) : model_(model), optimizer_(optimizer), config_(std::move(config)) {}
 
 Tensor Trainer::batch_loss(const LanguageBatch& batch) {
+    if (auto* language_model = dynamic_cast<LanguageModel*>(&model_)) {
+        Tensor inputs(batch.inputs.shape(), batch.inputs.data());
+        Tensor targets(batch.targets.shape(), batch.targets.data());
+        Tensor mask(batch.attention_mask.shape(), batch.attention_mask.data());
+        return batched_masked_cross_entropy(language_model->forward_batched(inputs), targets, mask);
+    }
     Tensor total;
     for (std::size_t row = 0; row < batch.lengths.size(); ++row) {
         const auto length = batch.lengths[row];

@@ -10,8 +10,10 @@ El backend CUDA incluye ahora:
 
 - `ternary_matvec`: matvec con pesos ternarios empaquetados a 2 bits.
 - `batched_matmul`: `C[b,m,n] = A[b,m,k] * B[k,n]` en memoria row-major.
+- `batched_softmax_rows`: softmax estable numéricamente por cada fila `[B, M, N]`.
+- `batched_rms_norm`: normalización RMS por cada fila `[B, M, N]`.
 
-El kernel batched comparte el layout row-major de las primitivas CPU y está preparado para sustituir las proyecciones lineales de la ruta fused cuando el runtime gestione memoria device y streams.
+Los kernels comparten el layout row-major de las primitivas CPU y están preparados para sustituir las proyecciones y normalizaciones de la ruta fused cuando el runtime gestione memoria device y streams. Actualmente son primitivas CUDA sin backward integrado; la siguiente capa deberá añadir almacenamiento device, streams, sincronización explícita y autograd CUDA.
 
 Compilación:
 

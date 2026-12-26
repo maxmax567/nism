@@ -24,4 +24,7 @@ void batched_matmul(
     int inner,
     int cols);
 
+void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols);
+void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon);
+
 } // namespace nism::cuda_backend

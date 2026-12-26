@@ -1,36 +1,51 @@
 #include "nism/training.hpp"
 
+#include <cmath>
+#include <cstdint>
+#include <fstream>
 #include <stdexcept>
 #include <utility>
 
 namespace nism {
-
-Linear::Linear(std::size_t input_features, std::size_t output_features)
-    : weight_(Tensor::randn({input_features, output_features}, 0.1f, true)),
-      bias_(Tensor::zeros({output_features}, true)) {}
-
-Tensor Linear::forward(const Tensor& input) const {
-    return add_row_bias(matmul(input, weight_), bias_);
+namespace {
+constexpr std::uint32_t checkpoint_version = 1;
+template <typename T> void write_value(std::ofstream& out, const T& value) { out.write(reinterpret_cast<const char*>(&value), sizeof(T)); if (!out) throw std::runtime_error("checkpoint: write failed"); }
+template <typename T> T read_value(std::ifstream& in) { T value{}; in.read(reinterpret_cast<char*>(&value), sizeof(T)); if (!in) throw std::runtime_error("checkpoint: truncated file"); return value; }
+void write_string(std::ofstream& out, const std::string& value) { write_value(out, static_cast<std::uint64_t>(value.size())); out.write(value.data(), static_cast<std::streamsize>(value.size())); }
+std::string read_string(std::ifstream& in) { const auto size = read_value<std::uint64_t>(in); std::string value(size, '\0'); in.read(value.data(), static_cast<std::streamsize>(size)); if (!in) throw std::runtime_error("checkpoint: truncated string"); return value; }
+void write_vector(std::ofstream& out, const std::vector<float>& values) { write_value(out, static_cast<std::uint64_t>(values.size())); if (!values.empty()) out.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(values.size() * sizeof(float))); }
+std::vector<float> read_vector(std::ifstream& in) { const auto size = read_value<std::uint64_t>(in); std::vector<float> values(size); if (!values.empty()) in.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(size * sizeof(float))); if (!in) throw std::runtime_error("checkpoint: truncated vector"); return values; }
 }
 
-std::vector<Tensor> Linear::parameters() const { return {weight_, bias_}; }
+std::vector<Tensor> Module::parameters() const { std::vector<Tensor> result; for (const auto& item : named_parameters()) result.push_back(item.tensor); return result; }
+Linear::Linear(std::size_t input_features, std::size_t output_features) : weight_(Tensor::randn({input_features, output_features}, 0.1f, true)), bias_(Tensor::zeros({output_features}, true)) {}
+Tensor Linear::forward(const Tensor& input) const { return add_row_bias(matmul(input, weight_), bias_); }
+std::vector<NamedParameter> Linear::named_parameters() const { return {{"weight", weight_}, {"bias", bias_}}; }
+std::vector<Tensor> Linear::parameters() const { return Module::parameters(); }
 
-SGD::SGD(std::vector<Tensor> parameters, float learning_rate)
-    : parameters_(std::move(parameters)), learning_rate_(learning_rate) {
-    if (learning_rate <= 0.0f) throw std::invalid_argument("SGD: learning rate must be positive");
+SGD::SGD(std::vector<Tensor> parameters, float learning_rate) : parameters_(std::move(parameters)), learning_rate_(learning_rate) { if (learning_rate <= 0.0f) throw std::invalid_argument("SGD: learning rate must be positive"); }
+void SGD::step() { for (auto& parameter : parameters_) { auto& values = parameter.data(); const auto& gradients = parameter.grad(); for (std::size_t i = 0; i < values.size(); ++i) values[i] -= learning_rate_ * gradients[i]; } }
+void SGD::zero_grad() { for (auto& parameter : parameters_) parameter.zero_grad(); }
+
+AdamW::AdamW(std::vector<Tensor> parameters, float learning_rate, float beta1, float beta2, float epsilon, float weight_decay) : parameters_(std::move(parameters)), learning_rate_(learning_rate), beta1_(beta1), beta2_(beta2), epsilon_(epsilon), weight_decay_(weight_decay) {
+    if (learning_rate <= 0.0f || beta1 < 0.0f || beta1 >= 1.0f || beta2 < 0.0f || beta2 >= 1.0f || epsilon <= 0.0f || weight_decay < 0.0f) throw std::invalid_argument("AdamW: invalid hyperparameter");
+    for (const auto& parameter : parameters_) states_.push_back({std::vector<float>(parameter.numel(), 0.0f), std::vector<float>(parameter.numel(), 0.0f)});
 }
-
-void SGD::step() {
-    for (auto& parameter : parameters_) {
-        if (!parameter.requires_grad()) continue;
-        auto& values = parameter.data();
-        const auto& gradients = parameter.grad();
-        for (std::size_t i = 0; i < values.size(); ++i) values[i] -= learning_rate_ * gradients[i];
-    }
+void AdamW::step() {
+    ++step_count_; const float correction1 = 1.0f - std::pow(beta1_, static_cast<float>(step_count_)); const float correction2 = 1.0f - std::pow(beta2_, static_cast<float>(step_count_));
+    for (std::size_t p = 0; p < parameters_.size(); ++p) { auto& parameter = parameters_[p]; auto& values = parameter.data(); const auto& gradients = parameter.grad(); auto& state = states_[p]; for (std::size_t i = 0; i < values.size(); ++i) { state.first_moment[i] = beta1_ * state.first_moment[i] + (1.0f - beta1_) * gradients[i]; state.second_moment[i] = beta2_ * state.second_moment[i] + (1.0f - beta2_) * gradients[i] * gradients[i]; const float update = (state.first_moment[i] / correction1) / (std::sqrt(state.second_moment[i] / correction2) + epsilon_); values[i] -= learning_rate_ * (update + weight_decay_ * values[i]); } }
 }
+void AdamW::zero_grad() { for (auto& parameter : parameters_) parameter.zero_grad(); }
+void AdamW::load_states(std::vector<State> states, std::size_t step_count) { if (states.size() != parameters_.size()) throw std::invalid_argument("AdamW: state parameter count mismatch"); for (std::size_t i = 0; i < states.size(); ++i) if (states[i].first_moment.size() != parameters_[i].numel() || states[i].second_moment.size() != parameters_[i].numel()) throw std::invalid_argument("AdamW: state shape mismatch"); states_ = std::move(states); step_count_ = step_count; }
 
-void SGD::zero_grad() {
-    for (auto& parameter : parameters_) parameter.zero_grad();
+void save_checkpoint(const std::string& path, const Module& module, const AdamW* optimizer) {
+    std::ofstream out(path, std::ios::binary); if (!out) throw std::runtime_error("checkpoint: cannot open for writing"); out.write("NCKP", 4); write_value(out, checkpoint_version); const auto parameters = module.named_parameters(); write_value(out, static_cast<std::uint64_t>(parameters.size()));
+    for (const auto& item : parameters) { write_string(out, item.name); write_value(out, static_cast<std::uint64_t>(item.tensor.shape().size())); for (auto dim : item.tensor.shape()) write_value(out, static_cast<std::uint64_t>(dim)); write_vector(out, item.tensor.data()); }
+    write_value(out, static_cast<std::uint8_t>(optimizer ? 1 : 0)); if (optimizer) { write_value(out, static_cast<std::uint64_t>(optimizer->step_count())); for (const auto& state : optimizer->states()) { write_vector(out, state.first_moment); write_vector(out, state.second_moment); } }
 }
-
+void load_checkpoint(const std::string& path, Module& module, AdamW* optimizer) {
+    std::ifstream in(path, std::ios::binary); if (!in) throw std::runtime_error("checkpoint: cannot open for reading"); char magic[4]; in.read(magic, 4); if (std::string(magic, 4) != "NCKP" || read_value<std::uint32_t>(in) != checkpoint_version) throw std::runtime_error("checkpoint: unsupported format"); const auto count = read_value<std::uint64_t>(in); const auto parameters = module.named_parameters(); if (count != parameters.size()) throw std::runtime_error("checkpoint: parameter count mismatch");
+    for (auto item : parameters) { if (read_string(in) != item.name) throw std::runtime_error("checkpoint: parameter name mismatch"); const auto rank = read_value<std::uint64_t>(in); if (rank != item.tensor.shape().size()) throw std::runtime_error("checkpoint: rank mismatch"); for (std::size_t d = 0; d < rank; ++d) if (read_value<std::uint64_t>(in) != item.tensor.shape()[d]) throw std::runtime_error("checkpoint: shape mismatch"); auto values = read_vector(in); if (values.size() != item.tensor.numel()) throw std::runtime_error("checkpoint: parameter size mismatch"); item.tensor.data() = std::move(values); }
+    const bool has_optimizer = read_value<std::uint8_t>(in) != 0; if (has_optimizer) { if (!optimizer) throw std::runtime_error("checkpoint: optimizer state present but no optimizer supplied"); const auto step = read_value<std::uint64_t>(in); std::vector<AdamW::State> states; for (std::size_t i = 0; i < parameters.size(); ++i) states.push_back({read_vector(in), read_vector(in)}); optimizer->load_states(std::move(states), step); }
+}
 } // namespace nism

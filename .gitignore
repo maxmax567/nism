@@ -1,0 +1,11 @@
+build/
+*.o
+*.a
+*.so
+*.nism
+*.nixprt
+*.nact
+__pycache__/
+.pytest_cache/
+.venv/
+.DS_Store

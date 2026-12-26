@@ -41,7 +41,10 @@ TrainStats Trainer::fit(BatchLoader& loader) {
     for (std::size_t epoch = 0; epoch < config_.epochs; ++epoch) {
         loader.reset();
         while (loader.has_next()) {
-            if (config_.max_steps != 0 && stats.steps >= config_.max_steps) return stats;
+            if (config_.max_steps != 0 && stats.steps >= config_.max_steps) {
+                stats.mean_loss = stats.steps == 0 ? 0.0f : total_loss / static_cast<float>(stats.steps);
+                return stats;
+            }
             auto batch = loader.next(); auto loss = batch_loss(batch); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
             loss.backward(); clip_gradients(); optimizer_.step(); optimizer_.zero_grad();
             if (config_.log_every != 0 && stats.steps % config_.log_every == 0) std::cout << "step=" << stats.steps << " loss=" << stats.last_loss << "\n";

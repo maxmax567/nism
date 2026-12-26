@@ -48,6 +48,15 @@ Iconos vectoriales:
 
 La capa opcional de Dear ImGui está en `apps/nism-studio`. El núcleo compila sin la dependencia gráfica y activa el frontend cuando se define `NISM_ENABLE_IMGUI`.
 
+Inicializa la dependencia y compila sus objetos con:
+
+```bash
+git submodule update --init --recursive
+make imgui
+```
+
+El host de ventana y renderizado —SDL2 o GLFW más OpenGL/Vulkan— se conectará en la siguiente fase.
+
 El primer kernel CUDA es `ternary_matvec`. Para compilarlo en una máquina con CUDA:
 
 ```bash

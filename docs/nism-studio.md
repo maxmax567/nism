@@ -1,13 +1,8 @@
 # Nism Studio
 
-Nism Studio será la aplicación de escritorio de Nism. El núcleo de notebook está separado de la UI y soporta cuatro tipos de celda:
+Nism Studio será la aplicación de escritorio tipo notebook para Nism. El núcleo de notebook soporta cuatro tipos de celda: Markdown, Python, C++ y terminal.
 
-- Markdown para documentación.
-- Python para experimentar con modelos y datasets.
-- C++ para kernels, Expert Cells y código de alto rendimiento.
-- Terminal para comandos locales.
-
-La UI se implementará con C++ y Dear ImGui. La primera iteración del repositorio contiene el modelo de notebook y un ejecutable de consola para probarlo sin dependencias gráficas.
+La capa Dear ImGui ofrece una ventana con una barra para crear celdas, editor multilinea, botones de ejecución, salidas por celda y un panel de terminal local.
 
 ## Arquitectura
 
@@ -16,13 +11,14 @@ Dear ImGui frontend
         ↓
 Studio notebook model
         ↓
-Execution managers
-├── Python kernel
-├── C++ cell compiler
+Execution manager
+├── Markdown renderer
+├── Python process
+├── C++ compile-and-run process
 ├── terminal process
 └── Nism runtime
 ```
 
-Cada ejecución debe ocurrir en un proceso o contexto controlado. Las celdas no deben bloquear la interfaz ni compartir memoria mutable sin una política explícita.
+El ejecutor actual es un prototipo local basado en procesos del sistema. Python usa `python3`; C++ usa `g++ -std=c++20`; la terminal usa `/bin/sh`. Antes de ejecutar código no confiable se debe añadir sandboxing, límites de tiempo, límites de memoria y ejecución asíncrona.
 
-La integración de Dear ImGui se añadirá cuando se incorpore la dependencia gráfica. El backend inicial se mantendrá independiente de CUDA para que la aplicación pueda abrir notebooks en cualquier CPU.
+La UI no bloquea el diseño del core. Sin Dear ImGui, el notebook y el ejecutor se pueden compilar y probar desde consola.

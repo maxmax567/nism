@@ -2,14 +2,16 @@ CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 CPPFLAGS := -Iinclude
 BUILD := build
+IMGUI_DIR := third_party/imgui
 
 CORE_OBJ := $(BUILD)/core.o
 NIXPRT_OBJ := $(BUILD)/nixprt.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
+STUDIO_EXEC_OBJ := $(BUILD)/execution.o
 CUDA_ARCH ?= sm_86
 
-.PHONY: all clean test
+.PHONY: all clean test imgui cuda
 
 all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/nism-studio
 
@@ -37,17 +39,34 @@ $(STUDIO_OBJ): apps/nism-studio/src/studio.cpp apps/nism-studio/include/studio.h
 $(STUDIO_UI_OBJ): apps/nism-studio/src/imgui_frontend.cpp apps/nism-studio/include/imgui_frontend.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OBJ) | $(BUILD)
+$(STUDIO_EXEC_OBJ): apps/nism-studio/src/execution.cpp apps/nism-studio/include/execution.hpp apps/nism-studio/include/studio.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OBJ) $(STUDIO_EXEC_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/nism-studio
+$(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
+
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/nism-studio
+	$(BUILD)/studio-execution-test
 
 cuda: | $(BUILD)
 	@command -v nvcc >/dev/null || (echo "nvcc is required for the CUDA target"; exit 1)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/ternary_matvec.cu -o $(BUILD)/ternary_matvec.o
+
+imgui: | $(BUILD)
+	@test -f $(IMGUI_DIR)/imgui.h || (echo "Dear ImGui submodule is missing; run git submodule update --init"; exit 1)
+	mkdir -p $(BUILD)/imgui
+	$(CXX) $(CPPFLAGS) -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c $(IMGUI_DIR)/imgui.cpp -o $(BUILD)/imgui/imgui.o
+	$(CXX) $(CPPFLAGS) -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c $(IMGUI_DIR)/imgui_draw.cpp -o $(BUILD)/imgui/imgui_draw.o
+	$(CXX) $(CPPFLAGS) -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c $(IMGUI_DIR)/imgui_tables.cpp -o $(BUILD)/imgui/imgui_tables.o
+	$(CXX) $(CPPFLAGS) -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c $(IMGUI_DIR)/imgui_widgets.cpp -o $(BUILD)/imgui/imgui_widgets.o
+	$(CXX) $(CPPFLAGS) -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c $(IMGUI_DIR)/misc/cpp/imgui_stdlib.cpp -o $(BUILD)/imgui/imgui_stdlib.o
+	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include -I$(IMGUI_DIR) -I$(IMGUI_DIR)/misc/cpp $(CXXFLAGS) -DNISM_ENABLE_IMGUI -c apps/nism-studio/src/imgui_frontend.cpp -o $(BUILD)/imgui/nism_imgui_frontend.o
 
 clean:
 	rm -rf $(BUILD)

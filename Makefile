@@ -11,14 +11,16 @@ TRAINING_OBJ := $(BUILD)/training.o
 LANGUAGE_MODEL_OBJ := $(BUILD)/language_model.o
 DATA_OBJ := $(BUILD)/data.o
 TRAINER_OBJ := $(BUILD)/trainer.o
+RISCV_OBJ := $(BUILD)/riscv_backend.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
 CUDA_ARCH ?= sm_86
+RISCV_CXX ?= riscv64-linux-gnu-g++
 
-.PHONY: all clean test imgui cuda
+.PHONY: all clean test imgui cuda riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -44,6 +46,9 @@ $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUIL
 $(TRAINER_OBJ): src/trainer.cpp include/nism/trainer.hpp include/nism/data.hpp include/nism/language_model.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(RISCV_OBJ): src/riscv_backend.cpp include/nism/riscv_backend.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/nism-info: tools/nism-info.cpp $(CORE_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
@@ -63,6 +68,9 @@ $(BUILD)/data-test: tests/data_test.cpp $(DATA_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/trainer-test: tests/trainer_test.cpp $(TRAINER_OBJ) $(DATA_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/riscv-backend-test: tests/riscv_backend_test.cpp $(RISCV_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/train-linear: examples/train_linear.cpp $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
@@ -86,13 +94,14 @@ $(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OB
 $(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/training-test
 	$(BUILD)/language-model-test
 	$(BUILD)/data-test
 	$(BUILD)/trainer-test
+	$(BUILD)/riscv-backend-test
 	$(BUILD)/nism-studio
 	$(BUILD)/studio-execution-test
 
@@ -104,6 +113,11 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/runtime.cu -o $(BUILD)/cuda_runtime.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/tensor.cu -o $(BUILD)/cuda_tensor.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
+
+riscv: | $(BUILD)
+	@command -v $(RISCV_CXX) >/dev/null || (echo "$(RISCV_CXX) is required for the RISC-V target; install a RISC-V GNU cross toolchain"; exit 1)
+	$(RISCV_CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Iinclude -c src/core.cpp -o $(BUILD)/riscv_core.o
+	$(RISCV_CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Iinclude -c src/riscv_backend.cpp -o $(BUILD)/riscv_backend.o
 
 imgui: | $(BUILD)
 	@test -f $(IMGUI_DIR)/imgui.h || (echo "Dear ImGui submodule is missing; run git submodule update --init"; exit 1)

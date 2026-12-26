@@ -7,7 +7,7 @@
 
 namespace nism {
 
-enum class Backend { GenericCPU, CUDA };
+enum class Backend { GenericCPU, CUDA, RiscVExperimental };
 enum class Precision { Binary, Ternary, Int4, Int8, FP16, BF16, FP32, Compute };
 
 struct RuntimeInfo {

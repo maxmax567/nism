@@ -9,11 +9,11 @@ Repositorio inicial. Esta primera iteración contiene un núcleo C++20 CPU porta
 ## Decisiones actuales
 
 - Núcleo: C++20.
-- Primera plataforma: CPU genérica; CUDA se añadirá como backend separado.
+- Primera plataforma: CPU genérica y CUDA como backend separado.
 - API futura: Python sobre ABI C/C++.
 - Modelo completo: `.nism`.
 - Expertos y Expert Cells intercambiables: `.nixprt`.
-- RISC-V: reservado para Nism 2.0.
+- RISC-V: backend experimental con ruta escalar portable y detección opcional de RVV.
 
 ## Compilar
 
@@ -21,6 +21,14 @@ Repositorio inicial. Esta primera iteración contiene un núcleo C++20 CPU porta
 make
 make test
 ```
+
+Backend RISC-V experimental:
+
+```bash
+make riscv
+```
+
+La mini wiki de uso y arquitectura está en [`docs/wiki`](docs/wiki/README.md). Incluye una receta para un LLM de aproximadamente 100M con tres Expert Cells de 20M.
 
 ## Estructura
 

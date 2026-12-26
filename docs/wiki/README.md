@@ -1,0 +1,15 @@
+# Mini wiki de Nism
+
+Esta wiki reúne los pasos rápidos para compilar Nism, probar sus backends y preparar un modelo heterogéneo con Expert Cells.
+
+## Rutas principales
+
+- [Compilación y uso básico](usage.md)
+- [Backend RISC-V experimental](riscv.md)
+- [LLM de 100M con tres Expert Cells de 20M](llm-100m-3-experts.md)
+- [Formato `.nixprt` v0.1](../nixprt-v0.1.md)
+- [Batches, Trainer y CUDA](../batched-cuda.md)
+
+## Estado de esta wiki
+
+El núcleo CPU y la ruta de inferencia CUDA tienen código en el repositorio. El backend RISC-V es experimental. Su ruta escalar sirve como referencia portable y la detección de RVV ya forma parte de la API de capacidades. La vectorización RVV específica por microarquitectura se añadirá después de validar una placa o un simulador concreto.

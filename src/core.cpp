@@ -3,11 +3,19 @@
 namespace nism {
 
 RuntimeInfo runtime_info() {
+#if defined(__riscv)
+    return RuntimeInfo{
+        .backend = Backend::RiscVExperimental,
+        .name = "riscv-experimental",
+        .memory_bytes = 0,
+    };
+#else
     return RuntimeInfo{
         .backend = Backend::GenericCPU,
         .name = "generic-cpu",
         .memory_bytes = 0,
     };
+#endif
 }
 
 std::string_view precision_name(Precision precision) {
@@ -28,6 +36,7 @@ std::string_view backend_name(Backend backend) {
     switch (backend) {
         case Backend::GenericCPU: return "generic-cpu";
         case Backend::CUDA: return "cuda";
+        case Backend::RiscVExperimental: return "riscv-experimental";
     }
     return "unknown";
 }

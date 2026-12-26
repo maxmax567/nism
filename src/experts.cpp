@@ -55,7 +55,6 @@ Tensor ExpertCellBank::forward(const Tensor& input) const {
     const auto probabilities = router_.probabilities(input);
     const auto routes = router_.route(input);
     const auto token_count = input.shape()[0];
-    const auto hidden = input.shape()[1];
     std::vector<Tensor> outputs;
     outputs.reserve(experts_.size());
     for (const auto& expert : experts_) {
@@ -66,18 +65,10 @@ Tensor ExpertCellBank::forward(const Tensor& input) const {
 
     last_routes_ = routes;
     last_probabilities_ = probabilities.data();
-    Tensor mixed = Tensor::zeros(input.shape());
-    for (std::size_t expert_index = 0; expert_index < experts_.size(); ++expert_index) {
-        std::vector<float> weights(token_count * hidden, 0.0f);
-        for (std::size_t token = 0; token < token_count; ++token) {
-            const float weight = mode_ == RoutingMode::Top1
-                ? (routes[token] == expert_index ? 1.0f : 0.0f)
-                : probabilities.data()[token * experts_.size() + expert_index];
-            for (std::size_t dimension = 0; dimension < hidden; ++dimension) weights[token * hidden + dimension] = weight;
-        }
-        mixed = mixed + outputs[expert_index] * Tensor(input.shape(), std::move(weights));
-    }
-    return mixed;
+    if (mode_ == RoutingMode::Soft) return route_mix(outputs, probabilities);
+    std::vector<float> top1_weights(token_count * experts_.size(), 0.0f);
+    for (std::size_t token = 0; token < token_count; ++token) top1_weights[token * experts_.size() + routes[token]] = 1.0f;
+    return route_mix(outputs, Tensor({token_count, experts_.size()}, std::move(top1_weights)));
 }
 
 std::vector<NamedParameter> ExpertCellBank::named_parameters() const {

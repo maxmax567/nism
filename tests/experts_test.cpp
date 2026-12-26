@@ -10,7 +10,7 @@ int main() {
     experts.push_back(std::make_shared<nism::Linear>(4, 4));
     experts.push_back(std::make_shared<nism::Linear>(4, 4));
     nism::ExpertCellBank bank(4, std::move(experts));
-    bank.set_routing_mode(nism::RoutingMode::Top1);
+    bank.set_routing_mode(nism::RoutingMode::Soft);
 
     nism::Tensor input({6, 4}, {
         1.0f, 0.0f, 0.0f, 0.0f,
@@ -30,6 +30,13 @@ int main() {
     auto loss = nism::mean_squared_error(output, nism::Tensor::zeros({6, 4}));
     loss.backward();
     assert(std::isfinite(loss.item()));
-    assert(bank.named_parameters().size() > 0);
+    float router_gradient = 0.0f;
+    for (const auto& parameter : bank.named_parameters()) {
+        if (parameter.name.rfind("router.", 0) == 0) for (const auto value : parameter.tensor.grad()) router_gradient += std::abs(value);
+    }
+    assert(router_gradient > 0.0f);
+    bank.set_routing_mode(nism::RoutingMode::Top1);
+    output = bank.forward(input);
+    assert(output.shape() == input.shape());
     return 0;
 }

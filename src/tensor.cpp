@@ -401,6 +401,43 @@ Tensor batched_rms_norm_rows(const Tensor& value, float epsilon) {
     auto result = make_result(value.shape(), std::move(data), value.requires_grad()); if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, inverse = std::move(inverse), batch, rows, cols](const std::vector<float>& grad) { for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) { float dot = 0.0f; for (std::size_t j = 0; j < cols; ++j) dot += grad[(b * rows + i) * cols + j] * input->data[(b * rows + i) * cols + j]; for (std::size_t j = 0; j < cols; ++j) accumulate(input, (b * rows + i) * cols + j, inverse[b * rows + i] * grad[(b * rows + i) * cols + j] - input->data[(b * rows + i) * cols + j] * dot * inverse[b * rows + i] * inverse[b * rows + i] * inverse[b * rows + i] / static_cast<float>(cols)); } }}); return result;
 }
 
+Tensor route_mix(const std::vector<Tensor>& expert_outputs, const Tensor& probabilities) {
+    if (expert_outputs.empty() || probabilities.shape().size() != 2) throw std::invalid_argument("route_mix: expected experts and [tokens, experts]");
+    const auto tokens = probabilities.shape()[0];
+    const auto experts = probabilities.shape()[1];
+    if (experts != expert_outputs.size()) throw std::invalid_argument("route_mix: expert count mismatch");
+    const auto output_shape = expert_outputs.front().shape();
+    if (output_shape.size() != 2 || output_shape[0] != tokens) throw std::invalid_argument("route_mix: expert output shape mismatch");
+    const auto hidden = output_shape[1];
+    for (const auto& output : expert_outputs) if (output.shape() != output_shape) throw std::invalid_argument("route_mix: expert outputs must share shape");
+    std::vector<float> data(tokens * hidden, 0.0f);
+    for (std::size_t token = 0; token < tokens; ++token) for (std::size_t expert = 0; expert < experts; ++expert) for (std::size_t dimension = 0; dimension < hidden; ++dimension) data[token * hidden + dimension] += probabilities.data()[token * experts + expert] * expert_outputs[expert].data()[token * hidden + dimension];
+    std::vector<std::shared_ptr<Tensor::Impl>> parents;
+    parents.reserve(experts + 1);
+    std::vector<std::shared_ptr<Tensor::Impl>> output_impls;
+    output_impls.reserve(experts);
+    for (const auto& output : expert_outputs) {
+        parents.push_back(output.impl_);
+        output_impls.push_back(output.impl_);
+    }
+    parents.push_back(probabilities.impl_);
+    auto result = make_result(output_shape, std::move(data), probabilities.requires_grad());
+    for (const auto& output : expert_outputs) result.impl_->requires_grad = result.impl_->requires_grad || output.requires_grad();
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+        std::move(parents), [outputs = std::move(output_impls), probability = probabilities.impl_, tokens, experts, hidden](const std::vector<float>& grad) {
+        for (std::size_t token = 0; token < tokens; ++token) for (std::size_t expert = 0; expert < experts; ++expert) {
+            float probability_gradient = 0.0f;
+            for (std::size_t dimension = 0; dimension < hidden; ++dimension) {
+                const auto index = token * hidden + dimension;
+                accumulate(outputs[expert], index, grad[index] * probability->data[token * experts + expert]);
+                probability_gradient += grad[index] * outputs[expert]->data[index];
+            }
+            accumulate(probability, token * experts + expert, probability_gradient);
+        }
+    }});
+    return result;
+}
+
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target) {
     check_same_shape(prediction, target, "mean_squared_error");
     float loss = 0.0f;

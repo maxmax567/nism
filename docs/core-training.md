@@ -26,4 +26,21 @@ nism::save_checkpoint("model.nckp", model, &optimizer);
 nism::load_checkpoint("model.nckp", model, &optimizer);
 ```
 
-Este hito demuestra entrenamiento real sobre CPU y reanudación del optimizador sin dependencias externas. El siguiente bloque añadirá módulos compuestos, activaciones y serialización más rica antes de construir el Transformer.
+## Módulos compuestos y Sequential
+
+`Module` también define `forward(const Tensor&)`, lo que permite construir redes a partir de módulos hijos. `Sequential` aplica sus módulos en orden, registra automáticamente sus parámetros y genera nombres jerárquicos:
+
+```cpp
+nism::Sequential network;
+network.add(std::make_shared<nism::Linear>(8, 32));
+network.add(std::make_shared<nism::Linear>(32, 8));
+
+auto output = network.forward(input);
+for (const auto& parameter : network.named_parameters()) {
+    // 0.weight, 0.bias, 1.weight, 1.bias
+}
+```
+
+Los nombres jerárquicos se conservan en los checkpoints, por lo que una red compuesta puede guardarse y restaurarse con las mismas validaciones de forma y estructura.
+
+Este hito demuestra entrenamiento real sobre CPU, composición de redes y reanudación del optimizador sin dependencias externas. El siguiente bloque añadirá activaciones y normalización antes de construir el Transformer.

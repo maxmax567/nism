@@ -35,5 +35,25 @@ int main() {
     const auto restored_prediction = restored.forward(x);
     for (std::size_t i = 0; i < prediction.numel(); ++i) assert(std::abs(prediction.data()[i] - restored_prediction.data()[i]) < 1e-6f);
     std::remove(checkpoint.c_str());
+
+    nism::Sequential network;
+    network.add(std::make_shared<nism::Linear>(1, 4));
+    network.add(std::make_shared<nism::Linear>(4, 1));
+    assert(network.size() == 2);
+    const auto named = network.named_parameters();
+    assert(named.size() == 4);
+    assert(named[0].name == "0.weight");
+    assert(named[1].name == "0.bias");
+    assert(named[2].name == "1.weight");
+    assert(named[3].name == "1.bias");
+    nism::AdamW network_optimizer(network.parameters(), 0.01f, 0.9f, 0.999f, 1e-8f, 0.0f);
+    const float network_initial_loss = nism::mean_squared_error(network.forward(x), y).item();
+    for (int step = 0; step < 500; ++step) {
+        auto loss = nism::mean_squared_error(network.forward(x), y);
+        loss.backward();
+        network_optimizer.step();
+        network_optimizer.zero_grad();
+    }
+    assert(nism::mean_squared_error(network.forward(x), y).item() < network_initial_loss * 0.01f);
     return 0;
 }

@@ -2,6 +2,7 @@
 
 #include "nism/tensor.hpp"
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@ struct NamedParameter {
 class Module {
 public:
     virtual ~Module() = default;
+    [[nodiscard]] virtual Tensor forward(const Tensor& input) const = 0;
     [[nodiscard]] virtual std::vector<NamedParameter> named_parameters() const = 0;
     [[nodiscard]] std::vector<Tensor> parameters() const;
 };
@@ -30,6 +32,20 @@ public:
 private:
     Tensor weight_;
     Tensor bias_;
+};
+
+class Sequential final : public Module {
+public:
+    Sequential() = default;
+    explicit Sequential(std::vector<std::shared_ptr<Module>> modules);
+
+    void add(std::shared_ptr<Module> module);
+    [[nodiscard]] std::size_t size() const noexcept { return modules_.size(); }
+    [[nodiscard]] Tensor forward(const Tensor& input) const override;
+    [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
+
+private:
+    std::vector<std::shared_ptr<Module>> modules_;
 };
 
 class SGD {

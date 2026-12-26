@@ -23,6 +23,26 @@ Tensor Linear::forward(const Tensor& input) const { return add_row_bias(matmul(i
 std::vector<NamedParameter> Linear::named_parameters() const { return {{"weight", weight_}, {"bias", bias_}}; }
 std::vector<Tensor> Linear::parameters() const { return Module::parameters(); }
 
+Sequential::Sequential(std::vector<std::shared_ptr<Module>> modules) : modules_(std::move(modules)) {
+    for (const auto& module : modules_) if (!module) throw std::invalid_argument("Sequential: null module");
+}
+void Sequential::add(std::shared_ptr<Module> module) {
+    if (!module) throw std::invalid_argument("Sequential: cannot add null module");
+    modules_.push_back(std::move(module));
+}
+Tensor Sequential::forward(const Tensor& input) const {
+    Tensor value = input;
+    for (const auto& module : modules_) value = module->forward(value);
+    return value;
+}
+std::vector<NamedParameter> Sequential::named_parameters() const {
+    std::vector<NamedParameter> result;
+    for (std::size_t index = 0; index < modules_.size(); ++index) {
+        for (const auto& parameter : modules_[index]->named_parameters()) result.push_back({std::to_string(index) + "." + parameter.name, parameter.tensor});
+    }
+    return result;
+}
+
 SGD::SGD(std::vector<Tensor> parameters, float learning_rate) : parameters_(std::move(parameters)), learning_rate_(learning_rate) { if (learning_rate <= 0.0f) throw std::invalid_argument("SGD: learning rate must be positive"); }
 void SGD::step() { for (auto& parameter : parameters_) { auto& values = parameter.data(); const auto& gradients = parameter.grad(); for (std::size_t i = 0; i < values.size(); ++i) values[i] -= learning_rate_ * gradients[i]; } }
 void SGD::zero_grad() { for (auto& parameter : parameters_) parameter.zero_grad(); }

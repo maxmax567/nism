@@ -32,3 +32,11 @@ python/        API Python futura
 tools/         herramientas de conversión e inspección
 tests/         pruebas nativas
 ```
+
+## Nism Studio
+
+Nism Studio será la aplicación de escritorio tipo notebook para trabajar con Nism. El núcleo inicial ya soporta celdas Markdown, Python, C++ y terminal; la interfaz gráfica se conectará mediante Dear ImGui en la siguiente fase.
+
+![Nism application icon](assets/nism-app-icon.png)
+
+El avatar de usuario del proyecto está disponible en `assets/nism-user-avatar.png`.

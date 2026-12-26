@@ -1,0 +1,314 @@
+#include "nism/tensor.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <random>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+namespace nism {
+
+struct AutogradNode {
+    std::vector<std::shared_ptr<Tensor::Impl>> parents;
+    std::function<void(const std::vector<float>&)> backward;
+};
+
+struct Tensor::Impl {
+    std::vector<std::size_t> shape;
+    std::vector<float> data;
+    std::vector<float> grad;
+    bool requires_grad = false;
+    std::shared_ptr<AutogradNode> node;
+};
+
+namespace {
+
+std::size_t shape_numel(const std::vector<std::size_t>& shape) {
+    if (shape.empty()) return 1;
+    return std::accumulate(shape.begin(), shape.end(), std::size_t{1}, std::multiplies<>());
+}
+
+void check_same_shape(const Tensor& lhs, const Tensor& rhs, const char* operation) {
+    if (lhs.shape() != rhs.shape()) throw std::invalid_argument(std::string(operation) + ": shape mismatch");
+}
+
+void accumulate(const std::shared_ptr<Tensor::Impl>& target, std::size_t index, float value) {
+    if (target && target->requires_grad) target->grad[index] += value;
+}
+
+Tensor make_result(std::vector<std::size_t> shape, std::vector<float> data, bool requires_grad) {
+    const auto count = shape_numel(shape);
+    return Tensor(std::make_shared<Tensor::Impl>(Tensor::Impl{
+        .shape = std::move(shape),
+        .data = std::move(data),
+        .grad = std::vector<float>(count, 0.0f),
+        .requires_grad = requires_grad,
+        .node = nullptr,
+    }));
+}
+
+void build_topology(
+    const std::shared_ptr<Tensor::Impl>& value,
+    std::vector<std::shared_ptr<Tensor::Impl>>& order,
+    std::vector<std::shared_ptr<Tensor::Impl>>& visited) {
+    if (!value || std::find(visited.begin(), visited.end(), value) != visited.end()) return;
+    visited.push_back(value);
+    if (value->node) {
+        for (const auto& parent : value->node->parents) build_topology(parent, order, visited);
+    }
+    order.push_back(value);
+}
+
+} // namespace
+
+Tensor::Tensor(std::vector<std::size_t> shape, bool requires_grad)
+    : impl_(std::make_shared<Impl>(Impl{
+          .shape = std::move(shape),
+          .data = {},
+          .grad = {},
+          .requires_grad = requires_grad,
+          .node = nullptr,
+      })) {
+    impl_->data.resize(shape_numel(impl_->shape), 0.0f);
+    impl_->grad.resize(impl_->data.size(), 0.0f);
+}
+
+Tensor::Tensor(std::vector<std::size_t> shape, std::vector<float> data, bool requires_grad)
+    : impl_(std::make_shared<Impl>(Impl{
+          .shape = std::move(shape),
+          .data = std::move(data),
+          .grad = {},
+          .requires_grad = requires_grad,
+          .node = nullptr,
+      })) {
+    if (impl_->data.size() != shape_numel(impl_->shape)) throw std::invalid_argument("Tensor: data size does not match shape");
+    impl_->grad.resize(impl_->data.size(), 0.0f);
+}
+
+Tensor::Tensor(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+void Tensor::require_defined() const {
+    if (!impl_) throw std::runtime_error("Tensor: undefined tensor");
+}
+
+const std::vector<std::size_t>& Tensor::shape() const { require_defined(); return impl_->shape; }
+std::size_t Tensor::numel() const { require_defined(); return impl_->data.size(); }
+bool Tensor::requires_grad() const { return impl_ && impl_->requires_grad; }
+bool Tensor::defined() const noexcept { return static_cast<bool>(impl_); }
+const std::vector<float>& Tensor::data() const { require_defined(); return impl_->data; }
+std::vector<float>& Tensor::data() { require_defined(); return impl_->data; }
+const std::vector<float>& Tensor::grad() const { require_defined(); return impl_->grad; }
+std::vector<float>& Tensor::grad() { require_defined(); return impl_->grad; }
+
+void Tensor::zero_grad() {
+    require_defined();
+    std::fill(impl_->grad.begin(), impl_->grad.end(), 0.0f);
+}
+
+void Tensor::backward() {
+    require_defined();
+    if (numel() != 1) throw std::invalid_argument("Tensor::backward requires a scalar tensor");
+    std::vector<std::shared_ptr<Impl>> order;
+    std::vector<std::shared_ptr<Impl>> visited;
+    build_topology(impl_, order, visited);
+    for (const auto& node : order) std::fill(node->grad.begin(), node->grad.end(), 0.0f);
+    impl_->grad[0] += 1.0f;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        if ((*it)->node) (*it)->node->backward((*it)->grad);
+    }
+}
+
+float Tensor::item() const {
+    require_defined();
+    if (numel() != 1) throw std::invalid_argument("Tensor::item requires one element");
+    return impl_->data[0];
+}
+
+std::string Tensor::repr() const {
+    require_defined();
+    std::ostringstream out;
+    out << "Tensor(shape=[";
+    for (std::size_t i = 0; i < shape().size(); ++i) out << (i ? ", " : "") << shape()[i];
+    out << "], data=[";
+    const auto count = std::min<std::size_t>(numel(), 8);
+    for (std::size_t i = 0; i < count; ++i) out << (i ? ", " : "") << data()[i];
+    if (numel() > count) out << ", ...";
+    out << "])";
+    return out.str();
+}
+
+Tensor Tensor::scalar(float value, bool requires_grad) { return Tensor({}, {value}, requires_grad); }
+Tensor Tensor::zeros(std::vector<std::size_t> shape, bool requires_grad) { return Tensor(std::move(shape), requires_grad); }
+Tensor Tensor::ones(std::vector<std::size_t> shape, bool requires_grad) { return full(std::move(shape), 1.0f, requires_grad); }
+Tensor Tensor::full(std::vector<std::size_t> shape, float value, bool requires_grad) {
+    return Tensor(shape, std::vector<float>(shape_numel(shape), value), requires_grad);
+}
+Tensor Tensor::randn(std::vector<std::size_t> shape, float scale, bool requires_grad) {
+    std::mt19937 generator(42);
+    std::normal_distribution<float> distribution(0.0f, scale);
+    std::vector<float> data(shape_numel(shape));
+    for (auto& value : data) value = distribution(generator);
+    return Tensor(std::move(shape), std::move(data), requires_grad);
+}
+
+Tensor operator+(const Tensor& lhs, const Tensor& rhs) {
+    check_same_shape(lhs, rhs, "add");
+    std::vector<float> data(lhs.numel());
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = lhs.data()[i] + rhs.data()[i];
+    auto result = make_result(lhs.shape(), std::move(data), lhs.requires_grad() || rhs.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {lhs.impl_, rhs.impl_},
+            [left = lhs.impl_, right = rhs.impl_](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) {
+                    accumulate(left, i, grad[i]);
+                    accumulate(right, i, grad[i]);
+                }
+            },
+        });
+    }
+    return result;
+}
+
+Tensor operator-(const Tensor& lhs, const Tensor& rhs) {
+    check_same_shape(lhs, rhs, "sub");
+    std::vector<float> data(lhs.numel());
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = lhs.data()[i] - rhs.data()[i];
+    auto result = make_result(lhs.shape(), std::move(data), lhs.requires_grad() || rhs.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {lhs.impl_, rhs.impl_},
+            [left = lhs.impl_, right = rhs.impl_](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) {
+                    accumulate(left, i, grad[i]);
+                    accumulate(right, i, -grad[i]);
+                }
+            },
+        });
+    }
+    return result;
+}
+
+Tensor operator*(const Tensor& lhs, const Tensor& rhs) {
+    check_same_shape(lhs, rhs, "mul");
+    std::vector<float> data(lhs.numel());
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = lhs.data()[i] * rhs.data()[i];
+    auto result = make_result(lhs.shape(), std::move(data), lhs.requires_grad() || rhs.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {lhs.impl_, rhs.impl_},
+            [left = lhs.impl_, right = rhs.impl_](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) {
+                    accumulate(left, i, grad[i] * right->data[i]);
+                    accumulate(right, i, grad[i] * left->data[i]);
+                }
+            },
+        });
+    }
+    return result;
+}
+
+Tensor operator*(const Tensor& lhs, float rhs) {
+    auto result = make_result(lhs.shape(), lhs.data(), lhs.requires_grad());
+    if (result.requires_grad()) {
+        for (auto& value : result.impl_->data) value *= rhs;
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {lhs.impl_}, [left = lhs.impl_, rhs](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) accumulate(left, i, grad[i] * rhs);
+            }});
+    } else {
+        for (auto& value : result.impl_->data) value *= rhs;
+    }
+    return result;
+}
+Tensor operator*(float lhs, const Tensor& rhs) { return rhs * lhs; }
+
+Tensor matmul(const Tensor& lhs, const Tensor& rhs) {
+    if (lhs.shape().size() != 2 || rhs.shape().size() != 2 || lhs.shape()[1] != rhs.shape()[0]) throw std::invalid_argument("matmul: expected compatible 2D tensors");
+    const auto rows = lhs.shape()[0];
+    const auto inner = lhs.shape()[1];
+    const auto cols = rhs.shape()[1];
+    std::vector<float> data(rows * cols, 0.0f);
+    for (std::size_t i = 0; i < rows; ++i)
+        for (std::size_t k = 0; k < inner; ++k)
+            for (std::size_t j = 0; j < cols; ++j)
+                data[i * cols + j] += lhs.data()[i * inner + k] * rhs.data()[k * cols + j];
+    auto result = make_result({rows, cols}, std::move(data), lhs.requires_grad() || rhs.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {lhs.impl_, rhs.impl_}, [left = lhs.impl_, right = rhs.impl_, rows, inner, cols](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < rows; ++i) {
+                    for (std::size_t k = 0; k < inner; ++k) {
+                        float value = 0.0f;
+                        for (std::size_t j = 0; j < cols; ++j) value += grad[i * cols + j] * right->data[k * cols + j];
+                        accumulate(left, i * inner + k, value);
+                    }
+                }
+                for (std::size_t k = 0; k < inner; ++k) {
+                    for (std::size_t j = 0; j < cols; ++j) {
+                        float value = 0.0f;
+                        for (std::size_t i = 0; i < rows; ++i) value += left->data[i * inner + k] * grad[i * cols + j];
+                        accumulate(right, k * cols + j, value);
+                    }
+                }
+            }});
+    }
+    return result;
+}
+
+Tensor add_row_bias(const Tensor& matrix, const Tensor& bias) {
+    if (matrix.shape().size() != 2 || bias.shape().size() != 1 || matrix.shape()[1] != bias.shape()[0]) throw std::invalid_argument("add_row_bias: incompatible shapes");
+    const auto rows = matrix.shape()[0];
+    const auto cols = matrix.shape()[1];
+    std::vector<float> data(matrix.data());
+    for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) data[i * cols + j] += bias.data()[j];
+    auto result = make_result(matrix.shape(), std::move(data), matrix.requires_grad() || bias.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {matrix.impl_, bias.impl_}, [left = matrix.impl_, right = bias.impl_, rows, cols](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) accumulate(left, i, grad[i]);
+                for (std::size_t j = 0; j < cols; ++j) {
+                    float value = 0.0f;
+                    for (std::size_t i = 0; i < rows; ++i) value += grad[i * cols + j];
+                    accumulate(right, j, value);
+                }
+            }});
+    }
+    return result;
+}
+
+Tensor relu(const Tensor& value) {
+    std::vector<float> data(value.data());
+    for (auto& item : data) item = std::max(0.0f, item);
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {value.impl_}, [input = value.impl_](const std::vector<float>& grad) {
+                for (std::size_t i = 0; i < grad.size(); ++i) accumulate(input, i, input->data[i] > 0.0f ? grad[i] : 0.0f);
+            }});
+    }
+    return result;
+}
+
+Tensor mean_squared_error(const Tensor& prediction, const Tensor& target) {
+    check_same_shape(prediction, target, "mean_squared_error");
+    float loss = 0.0f;
+    for (std::size_t i = 0; i < prediction.numel(); ++i) {
+        const float delta = prediction.data()[i] - target.data()[i];
+        loss += delta * delta;
+    }
+    loss /= static_cast<float>(prediction.numel());
+    auto result = Tensor::scalar(loss, prediction.requires_grad());
+    if (result.requires_grad()) {
+        result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+            {prediction.impl_}, [input = prediction.impl_, target_data = target.data()](const std::vector<float>& grad) {
+                const float factor = 2.0f / static_cast<float>(input->data.size());
+                for (std::size_t i = 0; i < input->data.size(); ++i) accumulate(input, i, grad[0] * factor * (input->data[i] - target_data[i]));
+            }});
+    }
+    return result;
+}
+
+} // namespace nism

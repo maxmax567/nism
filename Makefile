@@ -89,7 +89,7 @@ $(BUILD)/train-language-model: examples/train_language_model.cpp $(TRAINER_OBJ) 
 $(BUILD)/train-pseudo-expert: examples/train_pseudo_expert.cpp $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
-$(BUILD)/train-autoregressive-expert: examples/train_autoregressive_expert.cpp $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+$(BUILD)/train-autoregressive-expert: examples/train_autoregressive_expert.cpp $(EXPERTS_OBJ) $(DATA_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(STUDIO_OBJ): apps/nism-studio/src/studio.cpp apps/nism-studio/include/studio.hpp | $(BUILD)

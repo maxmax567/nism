@@ -1,6 +1,7 @@
 #include "nism/cuda_tensor.hpp"
 #include "nism/cuda_backend.hpp"
 
+#include <math_constants.h>
 #include <cuda_runtime.h>
 #include <cmath>
 #include <limits>

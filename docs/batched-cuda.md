@@ -16,12 +16,13 @@ El backend CUDA incluye ahora:
 - `cuda_runtime::Stream`: stream no bloqueante con sincronización explícita.
 - `cuda_runtime::CudaTensor`: shape + almacenamiento device, conversión a/desde `Tensor` y wrappers de `batched_matmul`/RMSNorm.
 - `cuda_runtime::CudaLinear`: pesos y bias subidos una vez a VRAM, con forward `[B,T,D] -> [B,T,O]`.
+- `cuda_runtime::CudaLanguageModel`: caché CUDA del embedding, bloques transformer y cabeza de vocabulario.
 - `embedding_lookup`: embedding por índices sin construir one-hot.
 - `batched_add_bias` y `add`: bias 3D y conexiones residuales en device.
 - `swiglu`: activación `gate * sigmoid(value)` en device.
 - `causal_attention`: atención causal batched con máscara triangular implícita.
 
-Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. Con las nuevas primitivas ya se puede ensamblar el forward device de un bloque transformer: embedding, proyecciones, RMSNorm, atención causal, residuales, SwiGLU y proyección final. Aún falta crear el caché persistente de pesos de `LanguageModel`, conectar todos los bloques en una única función de alto nivel y añadir backward CUDA.
+Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. `CudaLanguageModel` construye una vez el caché de pesos a partir de `LanguageModel::named_parameters()` y ejecuta embedding, RMSNorm, Q/K/V, atención causal, residuales, SwiGLU y language head sin devolver activaciones intermedias a CPU. `forward_device()` conserva los logits en VRAM y `forward()` los descarga al final. El backward CUDA y la conexión directa al `Trainer` quedan para la siguiente fase.
 
 Compilación:
 

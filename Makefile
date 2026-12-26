@@ -103,6 +103,7 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/batched_norm.cu -o $(BUILD)/batched_norm.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/runtime.cu -o $(BUILD)/cuda_runtime.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/tensor.cu -o $(BUILD)/cuda_tensor.o
+	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
 
 imgui: | $(BUILD)
 	@test -f $(IMGUI_DIR)/imgui.h || (echo "Dear ImGui submodule is missing; run git submodule update --init"; exit 1)

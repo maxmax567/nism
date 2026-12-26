@@ -39,4 +39,17 @@ Nism Studio será la aplicación de escritorio tipo notebook para trabajar con N
 
 ![Nism application icon](assets/nism-app-icon.png)
 
-El avatar de usuario del proyecto está disponible en `assets/nism-user-avatar.png`.
+Iconos vectoriales:
+
+- [Icono de aplicación SVG](assets/nism-app-icon.svg)
+- [Avatar de usuario SVG](assets/nism-user-avatar.svg)
+
+## Nism Studio y CUDA
+
+La capa opcional de Dear ImGui está en `apps/nism-studio`. El núcleo compila sin la dependencia gráfica y activa el frontend cuando se define `NISM_ENABLE_IMGUI`.
+
+El primer kernel CUDA es `ternary_matvec`. Para compilarlo en una máquina con CUDA:
+
+```bash
+make cuda CUDA_ARCH=sm_86
+```

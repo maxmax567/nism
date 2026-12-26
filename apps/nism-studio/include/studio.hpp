@@ -22,6 +22,7 @@ public:
     std::uint64_t add_cell(CellKind kind, std::string source = {});
     bool remove_cell(std::uint64_t id);
     Cell* find_cell(std::uint64_t id);
+    std::vector<Cell>& cells() noexcept { return cells_; }
     const std::vector<Cell>& cells() const noexcept { return cells_; }
 
     static const char* kind_name(CellKind kind) noexcept;

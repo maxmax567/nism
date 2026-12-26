@@ -52,6 +52,11 @@ public:
     friend Tensor cross_entropy(const Tensor& logits, const Tensor& targets);
     friend Tensor masked_cross_entropy(const Tensor& logits, const Tensor& targets, const Tensor& mask);
     friend Tensor rms_norm_rows(const Tensor& value, float epsilon);
+    friend Tensor batched_matmul(const Tensor& lhs, const Tensor& rhs);
+    friend Tensor batched_transpose_2d(const Tensor& value);
+    friend Tensor batched_add_row_bias(const Tensor& value, const Tensor& bias);
+    friend Tensor batched_softmax_rows(const Tensor& value);
+    friend Tensor batched_rms_norm_rows(const Tensor& value, float epsilon);
     friend Tensor mean_squared_error(const Tensor& prediction, const Tensor& target);
 
     explicit Tensor(std::shared_ptr<Impl> impl);
@@ -72,6 +77,11 @@ Tensor softmax_rows(const Tensor& value);
 Tensor cross_entropy(const Tensor& logits, const Tensor& targets);
 Tensor masked_cross_entropy(const Tensor& logits, const Tensor& targets, const Tensor& mask);
 Tensor rms_norm_rows(const Tensor& value, float epsilon = 1e-5f);
+Tensor batched_matmul(const Tensor& lhs, const Tensor& rhs);
+Tensor batched_transpose_2d(const Tensor& value);
+Tensor batched_add_row_bias(const Tensor& value, const Tensor& bias);
+Tensor batched_softmax_rows(const Tensor& value);
+Tensor batched_rms_norm_rows(const Tensor& value, float epsilon = 1e-5f);
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target);
 
 } // namespace nism

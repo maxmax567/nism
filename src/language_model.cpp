@@ -6,6 +6,18 @@
 
 namespace nism {
 
+namespace {
+Tensor batched_linear(const Tensor& input, const Linear& layer) {
+    return batched_add_row_bias(batched_matmul(input, layer.weight()), layer.bias());
+}
+Tensor batched_embedding(const Tensor& token_ids, const Embedding& embedding) {
+    if (token_ids.shape().size() != 2) throw std::invalid_argument("LanguageModel::forward_batched: expected [batch, sequence]");
+    const auto batch = token_ids.shape()[0]; const auto sequence = token_ids.shape()[1]; const auto vocabulary = embedding.weight().shape()[0]; std::vector<float> one_hot(batch * sequence * vocabulary, 0.0f);
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t t = 0; t < sequence; ++t) { const auto token = static_cast<std::size_t>(token_ids.data()[b * sequence + t]); if (token >= vocabulary) throw std::invalid_argument("Embedding: token out of vocabulary"); one_hot[(b * sequence + t) * vocabulary + token] = 1.0f; }
+    return batched_matmul(Tensor({batch, sequence, vocabulary}, std::move(one_hot)), embedding.weight());
+}
+}
+
 Embedding::Embedding(std::size_t vocabulary_size, std::size_t embedding_dimension)
     : weight_(Tensor::randn({vocabulary_size, embedding_dimension}, 0.02f, true)), vocabulary_size_(vocabulary_size) {
     if (vocabulary_size == 0 || embedding_dimension == 0) throw std::invalid_argument("Embedding: dimensions must be positive");
@@ -31,6 +43,9 @@ SwiGLU::SwiGLU(std::size_t input_dimension, std::size_t hidden_dimension)
 Tensor SwiGLU::forward(const Tensor& input) const {
     return output_.forward(gate_.forward(input) * sigmoid(value_.forward(input)));
 }
+Tensor SwiGLU::forward_batched(const Tensor& input) const {
+    return batched_linear(batched_linear(input, gate_) * sigmoid(batched_linear(input, value_)), output_);
+}
 std::vector<NamedParameter> SwiGLU::named_parameters() const {
     std::vector<NamedParameter> result;
     for (const auto& item : gate_.named_parameters()) result.push_back({"gate." + item.name, item.tensor});
@@ -49,6 +64,15 @@ Tensor CausalSelfAttention::forward(const Tensor& input) const {
     for (std::size_t i = 0; i < sequence; ++i) for (std::size_t j = i + 1; j < sequence; ++j) mask.data()[i * sequence + j] = -1.0e9f;
     return output_.forward(matmul(softmax_rows(scores + mask), value_.forward(input)));
 }
+Tensor CausalSelfAttention::forward_batched(const Tensor& input) const {
+    if (input.shape().size() != 3) throw std::invalid_argument("CausalSelfAttention::forward_batched: expected [batch, sequence, embedding]");
+    const auto batch = input.shape()[0]; const auto sequence = input.shape()[1];
+    auto scores = batched_matmul(batched_linear(input, query_), batched_transpose_2d(batched_linear(input, key_))) * scale_;
+    std::vector<float> mask_data(batch * sequence * sequence, 0.0f);
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < sequence; ++i) for (std::size_t j = i + 1; j < sequence; ++j) mask_data[(b * sequence + i) * sequence + j] = -1.0e9f;
+    const Tensor mask({batch, sequence, sequence}, std::move(mask_data));
+    return batched_linear(batched_matmul(batched_softmax_rows(scores + mask), batched_linear(input, value_)), output_);
+}
 std::vector<NamedParameter> CausalSelfAttention::named_parameters() const {
     std::vector<NamedParameter> result;
     for (const auto& item : query_.named_parameters()) result.push_back({"query." + item.name, item.tensor});
@@ -63,6 +87,10 @@ TransformerBlock::TransformerBlock(std::size_t embedding_dimension, std::size_t 
 Tensor TransformerBlock::forward(const Tensor& input) const {
     const auto residual = input + attention_.forward(attention_norm_.forward(input));
     return residual + feedforward_.forward(feedforward_norm_.forward(residual));
+}
+Tensor TransformerBlock::forward_batched(const Tensor& input) const {
+    const auto residual = input + attention_.forward_batched(batched_rms_norm_rows(input, 1e-5f));
+    return residual + feedforward_.forward_batched(batched_rms_norm_rows(residual, 1e-5f));
 }
 std::vector<NamedParameter> TransformerBlock::named_parameters() const {
     std::vector<NamedParameter> result;
@@ -80,6 +108,11 @@ Tensor LanguageModel::forward(const Tensor& token_ids) const {
     Tensor value = embedding_.forward(token_ids);
     for (const auto& block : blocks_) value = block->forward(value);
     return language_head_.forward(value);
+}
+Tensor LanguageModel::forward_batched(const Tensor& token_ids) const {
+    Tensor value = batched_embedding(token_ids, embedding_);
+    for (const auto& block : blocks_) value = block->forward_batched(value);
+    return batched_linear(value, language_head_);
 }
 std::vector<Tensor> LanguageModel::forward_batch(const Tensor& token_ids) const {
     if (token_ids.shape().size() != 2) throw std::invalid_argument("LanguageModel::forward_batch: expected [batch, sequence]");

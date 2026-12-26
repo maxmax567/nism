@@ -10,6 +10,7 @@ public:
     [[nodiscard]] Tensor forward(const Tensor& token_ids) const override;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
     Tensor& weight() noexcept { return weight_; }
+    const Tensor& weight() const noexcept { return weight_; }
 private:
     Tensor weight_;
     std::size_t vocabulary_size_;
@@ -34,6 +35,7 @@ class SwiGLU final : public Module {
 public:
     SwiGLU(std::size_t input_dimension, std::size_t hidden_dimension);
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
+    [[nodiscard]] Tensor forward_batched(const Tensor& input) const;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
 private:
     Linear gate_;
@@ -45,6 +47,7 @@ class CausalSelfAttention final : public Module {
 public:
     CausalSelfAttention(std::size_t embedding_dimension, std::size_t head_dimension);
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
+    [[nodiscard]] Tensor forward_batched(const Tensor& input) const;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
 private:
     Linear query_;
@@ -58,6 +61,7 @@ class TransformerBlock final : public Module {
 public:
     TransformerBlock(std::size_t embedding_dimension, std::size_t feedforward_dimension);
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
+    [[nodiscard]] Tensor forward_batched(const Tensor& input) const;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
 private:
     CausalSelfAttention attention_;
@@ -71,6 +75,7 @@ public:
     LanguageModel(std::size_t vocabulary_size, std::size_t embedding_dimension,
                   std::size_t feedforward_dimension, std::size_t layers = 1);
     [[nodiscard]] Tensor forward(const Tensor& token_ids) const override;
+    [[nodiscard]] Tensor forward_batched(const Tensor& token_ids) const;
     [[nodiscard]] std::vector<Tensor> forward_batch(const Tensor& token_ids) const;
     [[nodiscard]] Tensor logits(const Tensor& token_ids) const { return forward(token_ids); }
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;

@@ -353,6 +353,40 @@ Tensor masked_cross_entropy(const Tensor& logits, const Tensor& targets, const T
     return result;
 }
 
+Tensor batched_matmul(const Tensor& lhs, const Tensor& rhs) {
+    if (lhs.shape().size() != 3 || (rhs.shape().size() != 2 && rhs.shape().size() != 3)) throw std::invalid_argument("batched_matmul: expected [B,M,K] and [K,N] or [B,K,N]");
+    const auto batch = lhs.shape()[0]; const auto rows = lhs.shape()[1]; const auto inner = lhs.shape()[2]; const auto rhs_batch = rhs.shape().size() == 3 ? rhs.shape()[0] : 1; const auto cols = rhs.shape().back();
+    if (rhs.shape()[rhs.shape().size() - 2] != inner || (rhs_batch != 1 && rhs_batch != batch)) throw std::invalid_argument("batched_matmul: incompatible shapes");
+    std::vector<float> data(batch * rows * cols, 0.0f);
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) for (std::size_t k = 0; k < inner; ++k) for (std::size_t j = 0; j < cols; ++j) data[(b * rows + i) * cols + j] += lhs.data()[(b * rows + i) * inner + k] * rhs.data()[((rhs_batch == 1 ? 0 : b) * inner + k) * cols + j];
+    auto result = make_result({batch, rows, cols}, std::move(data), lhs.requires_grad() || rhs.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{lhs.impl_, rhs.impl_}, [left = lhs.impl_, right = rhs.impl_, batch, rows, inner, cols, rhs_batch](const std::vector<float>& grad) { for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) for (std::size_t k = 0; k < inner; ++k) { float value = 0.0f; for (std::size_t j = 0; j < cols; ++j) value += grad[(b * rows + i) * cols + j] * right->data[((rhs_batch == 1 ? 0 : b) * inner + k) * cols + j]; accumulate(left, (b * rows + i) * inner + k, value); } for (std::size_t b = 0; b < batch; ++b) for (std::size_t k = 0; k < inner; ++k) for (std::size_t j = 0; j < cols; ++j) { float value = 0.0f; for (std::size_t i = 0; i < rows; ++i) value += left->data[(b * rows + i) * inner + k] * grad[(b * rows + i) * cols + j]; accumulate(right, ((rhs_batch == 1 ? 0 : b) * inner + k) * cols + j, value); } }});
+    return result;
+}
+
+Tensor batched_transpose_2d(const Tensor& value) {
+    if (value.shape().size() != 3) throw std::invalid_argument("batched_transpose_2d: expected [B,M,N]"); const auto batch = value.shape()[0]; const auto rows = value.shape()[1]; const auto cols = value.shape()[2]; std::vector<float> data(value.numel());
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) data[(b * cols + j) * rows + i] = value.data()[(b * rows + i) * cols + j];
+    auto result = make_result({batch, cols, rows}, std::move(data), value.requires_grad()); if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, batch, rows, cols](const std::vector<float>& grad) { for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) accumulate(input, (b * rows + i) * cols + j, grad[(b * cols + j) * rows + i]); }}); return result;
+}
+
+Tensor batched_add_row_bias(const Tensor& value, const Tensor& bias) {
+    if (value.shape().size() != 3 || bias.shape().size() != 1 || value.shape()[2] != bias.shape()[0]) throw std::invalid_argument("batched_add_row_bias: incompatible shapes"); const auto batch = value.shape()[0]; const auto rows = value.shape()[1]; const auto cols = value.shape()[2]; std::vector<float> data(value.data()); for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) data[(b * rows + i) * cols + j] += bias.data()[j];
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad() || bias.requires_grad()); if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_, bias.impl_}, [left = value.impl_, right = bias.impl_, batch, rows, cols](const std::vector<float>& grad) { for (std::size_t i = 0; i < grad.size(); ++i) accumulate(left, i, grad[i]); for (std::size_t j = 0; j < cols; ++j) { float value = 0.0f; for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) value += grad[(b * rows + i) * cols + j]; accumulate(right, j, value); } }}); return result;
+}
+
+Tensor batched_softmax_rows(const Tensor& value) {
+    if (value.shape().size() != 3) throw std::invalid_argument("batched_softmax_rows: expected [B,M,N]"); const auto batch = value.shape()[0]; const auto rows = value.shape()[1]; const auto cols = value.shape()[2]; std::vector<float> data(value.numel());
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) { float maximum = value.data()[(b * rows + i) * cols]; for (std::size_t j = 1; j < cols; ++j) maximum = std::max(maximum, value.data()[(b * rows + i) * cols + j]); float total = 0.0f; for (std::size_t j = 0; j < cols; ++j) { data[(b * rows + i) * cols + j] = std::exp(value.data()[(b * rows + i) * cols + j] - maximum); total += data[(b * rows + i) * cols + j]; } for (std::size_t j = 0; j < cols; ++j) data[(b * rows + i) * cols + j] /= total; }
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad()); if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, output = result.impl_, batch, rows, cols](const std::vector<float>& grad) { for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) { float dot = 0.0f; for (std::size_t j = 0; j < cols; ++j) dot += grad[(b * rows + i) * cols + j] * output->data[(b * rows + i) * cols + j]; for (std::size_t j = 0; j < cols; ++j) accumulate(input, (b * rows + i) * cols + j, output->data[(b * rows + i) * cols + j] * (grad[(b * rows + i) * cols + j] - dot)); } }}); return result;
+}
+
+Tensor batched_rms_norm_rows(const Tensor& value, float epsilon) {
+    if (value.shape().size() != 3 || epsilon <= 0.0f) throw std::invalid_argument("batched_rms_norm_rows: expected [B,M,N]"); const auto batch = value.shape()[0]; const auto rows = value.shape()[1]; const auto cols = value.shape()[2]; std::vector<float> data(value.numel()); std::vector<float> inverse(batch * rows);
+    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) { float square = 0.0f; for (std::size_t j = 0; j < cols; ++j) square += value.data()[(b * rows + i) * cols + j] * value.data()[(b * rows + i) * cols + j]; inverse[b * rows + i] = 1.0f / std::sqrt(square / static_cast<float>(cols) + epsilon); for (std::size_t j = 0; j < cols; ++j) data[(b * rows + i) * cols + j] = value.data()[(b * rows + i) * cols + j] * inverse[b * rows + i]; }
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad()); if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, inverse = std::move(inverse), batch, rows, cols](const std::vector<float>& grad) { for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < rows; ++i) { float dot = 0.0f; for (std::size_t j = 0; j < cols; ++j) dot += grad[(b * rows + i) * cols + j] * input->data[(b * rows + i) * cols + j]; for (std::size_t j = 0; j < cols; ++j) accumulate(input, (b * rows + i) * cols + j, inverse[b * rows + i] * grad[(b * rows + i) * cols + j] - input->data[(b * rows + i) * cols + j] * dot * inverse[b * rows + i] * inverse[b * rows + i] * inverse[b * rows + i] / static_cast<float>(cols)); } }}); return result;
+}
+
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target) {
     check_same_shape(prediction, target, "mean_squared_error");
     float loss = 0.0f;

@@ -29,6 +29,8 @@ public:
     [[nodiscard]] std::vector<Tensor> parameters() const;
     Tensor& weight() noexcept { return weight_; }
     Tensor& bias() noexcept { return bias_; }
+    const Tensor& weight() const noexcept { return weight_; }
+    const Tensor& bias() const noexcept { return bias_; }
 private:
     Tensor weight_;
     Tensor bias_;

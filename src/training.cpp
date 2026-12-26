@@ -18,6 +18,7 @@ std::vector<float> read_vector(std::ifstream& in) { const auto size = read_value
 }
 
 std::vector<Tensor> Module::parameters() const { std::vector<Tensor> result; for (const auto& item : named_parameters()) result.push_back(item.tensor); return result; }
+std::vector<Tensor> Module::trainable_parameters() const { std::vector<Tensor> result; for (const auto& item : named_parameters()) if (item.tensor.requires_grad()) result.push_back(item.tensor); return result; }
 Linear::Linear(std::size_t input_features, std::size_t output_features) : weight_(Tensor::randn({input_features, output_features}, 0.1f, true)), bias_(Tensor::zeros({output_features}, true)) {}
 Tensor Linear::forward(const Tensor& input) const { return add_row_bias(matmul(input, weight_), bias_); }
 std::vector<NamedParameter> Linear::named_parameters() const { return {{"weight", weight_}, {"bias", bias_}}; }

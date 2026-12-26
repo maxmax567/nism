@@ -97,6 +97,14 @@ const std::vector<std::size_t>& Tensor::shape() const { require_defined(); retur
 std::size_t Tensor::numel() const { require_defined(); return impl_->data.size(); }
 bool Tensor::requires_grad() const { return impl_ && impl_->requires_grad; }
 bool Tensor::defined() const noexcept { return static_cast<bool>(impl_); }
+void Tensor::set_requires_grad(bool value) {
+    require_defined();
+    impl_->requires_grad = value;
+    if (!value) {
+        std::fill(impl_->grad.begin(), impl_->grad.end(), 0.0f);
+        impl_->node.reset();
+    }
+}
 const std::vector<float>& Tensor::data() const { require_defined(); return impl_->data; }
 std::vector<float>& Tensor::data() { require_defined(); return impl_->data; }
 const std::vector<float>& Tensor::grad() const { require_defined(); return impl_->grad; }
@@ -255,6 +263,38 @@ Tensor matmul(const Tensor& lhs, const Tensor& rhs) {
                 }
             }});
     }
+    return result;
+}
+
+Tensor gather_rows(const Tensor& matrix, const std::vector<std::size_t>& indices) {
+    if (matrix.shape().size() != 2) throw std::invalid_argument("gather_rows: expected a matrix");
+    const auto cols = matrix.shape()[1];
+    for (const auto index : indices) if (index >= matrix.shape()[0]) throw std::out_of_range("gather_rows: row index out of range");
+    std::vector<float> data(indices.size() * cols);
+    for (std::size_t row = 0; row < indices.size(); ++row)
+        for (std::size_t col = 0; col < cols; ++col) data[row * cols + col] = matrix.data()[indices[row] * cols + col];
+    auto result = make_result({indices.size(), cols}, std::move(data), matrix.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+        {matrix.impl_}, [input = matrix.impl_, indices, cols](const std::vector<float>& grad) {
+            for (std::size_t row = 0; row < indices.size(); ++row)
+                for (std::size_t col = 0; col < cols; ++col) accumulate(input, indices[row] * cols + col, grad[row * cols + col]);
+        }});
+    return result;
+}
+
+Tensor scatter_rows(const Tensor& compact, const std::vector<std::size_t>& indices, std::size_t row_count) {
+    if (compact.shape().size() != 2 || compact.shape()[0] != indices.size() || row_count == 0) throw std::invalid_argument("scatter_rows: incompatible shapes");
+    const auto cols = compact.shape()[1];
+    for (const auto index : indices) if (index >= row_count) throw std::out_of_range("scatter_rows: row index out of range");
+    std::vector<float> data(row_count * cols, 0.0f);
+    for (std::size_t row = 0; row < indices.size(); ++row)
+        for (std::size_t col = 0; col < cols; ++col) data[indices[row] * cols + col] = compact.data()[row * cols + col];
+    auto result = make_result({row_count, cols}, std::move(data), compact.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{
+        {compact.impl_}, [output = compact.impl_, indices, cols](const std::vector<float>& grad) {
+            for (std::size_t row = 0; row < indices.size(); ++row)
+                for (std::size_t col = 0; col < cols; ++col) accumulate(output, row * cols + col, grad[indices[row] * cols + col]);
+        }});
     return result;
 }
 

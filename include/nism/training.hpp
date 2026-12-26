@@ -19,6 +19,7 @@ public:
     [[nodiscard]] virtual Tensor forward(const Tensor& input) const = 0;
     [[nodiscard]] virtual std::vector<NamedParameter> named_parameters() const = 0;
     [[nodiscard]] std::vector<Tensor> parameters() const;
+    [[nodiscard]] std::vector<Tensor> trainable_parameters() const;
 };
 
 class Linear final : public Module {

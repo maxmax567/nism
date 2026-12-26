@@ -20,6 +20,7 @@ public:
     [[nodiscard]] std::size_t numel() const;
     [[nodiscard]] bool requires_grad() const;
     [[nodiscard]] bool defined() const noexcept;
+    void set_requires_grad(bool value);
 
     [[nodiscard]] const std::vector<float>& data() const;
     [[nodiscard]] std::vector<float>& data();
@@ -43,6 +44,8 @@ public:
     friend Tensor operator*(const Tensor& lhs, float rhs);
     friend Tensor operator*(float lhs, const Tensor& rhs);
     friend Tensor matmul(const Tensor& lhs, const Tensor& rhs);
+    friend Tensor gather_rows(const Tensor& matrix, const std::vector<std::size_t>& indices);
+    friend Tensor scatter_rows(const Tensor& compact, const std::vector<std::size_t>& indices, std::size_t row_count);
     friend Tensor add_row_bias(const Tensor& matrix, const Tensor& bias);
     friend Tensor relu(const Tensor& value);
     friend Tensor sigmoid(const Tensor& value);
@@ -70,6 +73,8 @@ private:
 };
 
 Tensor matmul(const Tensor& lhs, const Tensor& rhs);
+Tensor gather_rows(const Tensor& matrix, const std::vector<std::size_t>& indices);
+Tensor scatter_rows(const Tensor& compact, const std::vector<std::size_t>& indices, std::size_t row_count);
 Tensor add_row_bias(const Tensor& matrix, const Tensor& bias);
 Tensor relu(const Tensor& value);
 Tensor sigmoid(const Tensor& value);

@@ -36,7 +36,13 @@ int main() {
     }
     assert(router_gradient > 0.0f);
     bank.set_routing_mode(nism::RoutingMode::Top1);
+    input.zero_grad();
     output = bank.forward(input);
     assert(output.shape() == input.shape());
+    auto top1_loss = nism::mean_squared_error(output, nism::Tensor::zeros({6, 4}));
+    top1_loss.backward();
+    float input_gradient = 0.0f;
+    for (const auto value : input.grad()) input_gradient += std::abs(value);
+    assert(input_gradient > 0.0f);
     return 0;
 }

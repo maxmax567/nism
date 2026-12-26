@@ -55,20 +55,30 @@ Tensor ExpertCellBank::forward(const Tensor& input) const {
     const auto probabilities = router_.probabilities(input);
     const auto routes = router_.route(input);
     const auto token_count = input.shape()[0];
-    std::vector<Tensor> outputs;
-    outputs.reserve(experts_.size());
-    for (const auto& expert : experts_) {
-        auto output = expert->forward(input);
-        if (output.shape() != input.shape()) throw std::invalid_argument("ExpertCellBank: expert must preserve [tokens, hidden]");
-        outputs.push_back(std::move(output));
-    }
-
     last_routes_ = routes;
     last_probabilities_ = probabilities.data();
-    if (mode_ == RoutingMode::Soft) return route_mix(outputs, probabilities);
-    std::vector<float> top1_weights(token_count * experts_.size(), 0.0f);
-    for (std::size_t token = 0; token < token_count; ++token) top1_weights[token * experts_.size() + routes[token]] = 1.0f;
-    return route_mix(outputs, Tensor({token_count, experts_.size()}, std::move(top1_weights)));
+    if (mode_ == RoutingMode::Soft) {
+        std::vector<Tensor> outputs;
+        outputs.reserve(experts_.size());
+        for (const auto& expert : experts_) {
+            auto output = expert->forward(input);
+            if (output.shape() != input.shape()) throw std::invalid_argument("ExpertCellBank: expert must preserve [tokens, hidden]");
+            outputs.push_back(std::move(output));
+        }
+        return route_mix(outputs, probabilities);
+    }
+    Tensor mixed;
+    for (std::size_t expert_index = 0; expert_index < experts_.size(); ++expert_index) {
+        std::vector<std::size_t> indices;
+        for (std::size_t token = 0; token < token_count; ++token) if (routes[token] == expert_index) indices.push_back(token);
+        if (indices.empty()) continue;
+        const auto compact_input = gather_rows(input, indices);
+        const auto compact_output = experts_[expert_index]->forward(compact_input);
+        if (compact_output.shape() != compact_input.shape()) throw std::invalid_argument("ExpertCellBank: expert must preserve dispatched shape");
+        const auto restored = scatter_rows(compact_output, indices, token_count);
+        mixed = mixed.defined() ? mixed + restored : restored;
+    }
+    return mixed.defined() ? mixed : Tensor::zeros(input.shape());
 }
 
 std::vector<NamedParameter> ExpertCellBank::named_parameters() const {

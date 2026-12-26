@@ -45,6 +45,12 @@ public:
     friend Tensor matmul(const Tensor& lhs, const Tensor& rhs);
     friend Tensor add_row_bias(const Tensor& matrix, const Tensor& bias);
     friend Tensor relu(const Tensor& value);
+    friend Tensor sigmoid(const Tensor& value);
+    friend Tensor exp(const Tensor& value);
+    friend Tensor transpose_2d(const Tensor& value);
+    friend Tensor softmax_rows(const Tensor& value);
+    friend Tensor cross_entropy(const Tensor& logits, const Tensor& targets);
+    friend Tensor rms_norm_rows(const Tensor& value, float epsilon);
     friend Tensor mean_squared_error(const Tensor& prediction, const Tensor& target);
 
     explicit Tensor(std::shared_ptr<Impl> impl);
@@ -58,6 +64,12 @@ private:
 Tensor matmul(const Tensor& lhs, const Tensor& rhs);
 Tensor add_row_bias(const Tensor& matrix, const Tensor& bias);
 Tensor relu(const Tensor& value);
+Tensor sigmoid(const Tensor& value);
+Tensor exp(const Tensor& value);
+Tensor transpose_2d(const Tensor& value);
+Tensor softmax_rows(const Tensor& value);
+Tensor cross_entropy(const Tensor& logits, const Tensor& targets);
+Tensor rms_norm_rows(const Tensor& value, float epsilon = 1e-5f);
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target);
 
 } // namespace nism

@@ -292,6 +292,57 @@ Tensor relu(const Tensor& value) {
     return result;
 }
 
+Tensor sigmoid(const Tensor& value) {
+    std::vector<float> data(value.numel());
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = 1.0f / (1.0f + std::exp(-value.data()[i]));
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, output = result.impl_](const std::vector<float>& grad) { for (std::size_t i = 0; i < grad.size(); ++i) accumulate(input, i, grad[i] * output->data[i] * (1.0f - output->data[i])); }});
+    return result;
+}
+
+Tensor exp(const Tensor& value) {
+    std::vector<float> data(value.numel()); for (std::size_t i = 0; i < data.size(); ++i) data[i] = std::exp(value.data()[i]);
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, output = result.impl_](const std::vector<float>& grad) { for (std::size_t i = 0; i < grad.size(); ++i) accumulate(input, i, grad[i] * output->data[i]); }});
+    return result;
+}
+
+Tensor transpose_2d(const Tensor& value) {
+    if (value.shape().size() != 2) throw std::invalid_argument("transpose_2d: expected a matrix");
+    const auto rows = value.shape()[0]; const auto cols = value.shape()[1]; std::vector<float> data(value.numel());
+    for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) data[j * rows + i] = value.data()[i * cols + j];
+    auto result = make_result({cols, rows}, std::move(data), value.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, rows, cols](const std::vector<float>& grad) { for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) accumulate(input, i * cols + j, grad[j * rows + i]); }});
+    return result;
+}
+
+Tensor softmax_rows(const Tensor& value) {
+    if (value.shape().size() != 2) throw std::invalid_argument("softmax_rows: expected a matrix");
+    const auto rows = value.shape()[0]; const auto cols = value.shape()[1]; std::vector<float> data(value.numel());
+    for (std::size_t i = 0; i < rows; ++i) { float maximum = value.data()[i * cols]; for (std::size_t j = 1; j < cols; ++j) maximum = std::max(maximum, value.data()[i * cols + j]); float total = 0.0f; for (std::size_t j = 0; j < cols; ++j) { data[i * cols + j] = std::exp(value.data()[i * cols + j] - maximum); total += data[i * cols + j]; } for (std::size_t j = 0; j < cols; ++j) data[i * cols + j] /= total; }
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, output = result.impl_, rows, cols](const std::vector<float>& grad) { for (std::size_t i = 0; i < rows; ++i) { float dot = 0.0f; for (std::size_t j = 0; j < cols; ++j) dot += grad[i * cols + j] * output->data[i * cols + j]; for (std::size_t j = 0; j < cols; ++j) accumulate(input, i * cols + j, output->data[i * cols + j] * (grad[i * cols + j] - dot)); } }});
+    return result;
+}
+
+Tensor rms_norm_rows(const Tensor& value, float epsilon) {
+    if (value.shape().size() != 2 || epsilon <= 0.0f) throw std::invalid_argument("rms_norm_rows: expected a matrix and positive epsilon");
+    const auto rows = value.shape()[0]; const auto cols = value.shape()[1]; std::vector<float> data(value.numel()); std::vector<float> inv_rms(rows);
+    for (std::size_t i = 0; i < rows; ++i) { float mean_square = 0.0f; for (std::size_t j = 0; j < cols; ++j) mean_square += value.data()[i * cols + j] * value.data()[i * cols + j]; inv_rms[i] = 1.0f / std::sqrt(mean_square / static_cast<float>(cols) + epsilon); for (std::size_t j = 0; j < cols; ++j) data[i * cols + j] = value.data()[i * cols + j] * inv_rms[i]; }
+    auto result = make_result(value.shape(), std::move(data), value.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{value.impl_}, [input = value.impl_, inv_rms = std::move(inv_rms), rows, cols](const std::vector<float>& grad) { for (std::size_t i = 0; i < rows; ++i) { float dot = 0.0f; for (std::size_t j = 0; j < cols; ++j) dot += grad[i * cols + j] * input->data[i * cols + j]; for (std::size_t j = 0; j < cols; ++j) accumulate(input, i * cols + j, inv_rms[i] * grad[i * cols + j] - input->data[i * cols + j] * dot * inv_rms[i] * inv_rms[i] * inv_rms[i] / static_cast<float>(cols)); } }});
+    return result;
+}
+
+Tensor cross_entropy(const Tensor& logits, const Tensor& targets) {
+    if (logits.shape().size() != 2 || targets.shape().size() != 1 || logits.shape()[0] != targets.numel()) throw std::invalid_argument("cross_entropy: expected [N,C] logits and [N] targets");
+    const auto rows = logits.shape()[0]; const auto cols = logits.shape()[1]; std::vector<float> probabilities(logits.numel()); float loss = 0.0f;
+    for (std::size_t i = 0; i < rows; ++i) { float maximum = logits.data()[i * cols]; for (std::size_t j = 1; j < cols; ++j) maximum = std::max(maximum, logits.data()[i * cols + j]); float total = 0.0f; for (std::size_t j = 0; j < cols; ++j) { probabilities[i * cols + j] = std::exp(logits.data()[i * cols + j] - maximum); total += probabilities[i * cols + j]; } const auto target = static_cast<std::size_t>(targets.data()[i]); if (target >= cols) throw std::invalid_argument("cross_entropy: target out of range"); loss -= std::log(probabilities[i * cols + target] / total); for (std::size_t j = 0; j < cols; ++j) probabilities[i * cols + j] /= total; }
+    loss /= static_cast<float>(rows); auto result = Tensor::scalar(loss, logits.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{logits.impl_}, [input = logits.impl_, probabilities = std::move(probabilities), targets_data = targets.data(), rows, cols](const std::vector<float>& grad) { for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) { float value = probabilities[i * cols + j] - (j == static_cast<std::size_t>(targets_data[i]) ? 1.0f : 0.0f); accumulate(input, i * cols + j, grad[0] * value / static_cast<float>(rows)); } }});
+    return result;
+}
+
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target) {
     check_same_shape(prediction, target, "mean_squared_error");
     float loss = 0.0f;

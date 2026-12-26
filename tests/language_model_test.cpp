@@ -1,0 +1,25 @@
+#include "nism/language_model.hpp"
+#include <cassert>
+#include <cmath>
+
+int main() {
+    const nism::Tensor tokens({4}, {0.0f, 1.0f, 2.0f, 0.0f});
+    const nism::Tensor targets({4}, {1.0f, 2.0f, 0.0f, 1.0f});
+    nism::LanguageModel model(3, 8, 16, 1);
+    assert(model.named_parameters().size() > 0);
+    const auto initial_logits = model.forward(tokens);
+    assert(initial_logits.shape() == std::vector<std::size_t>({4, 3}));
+    nism::AdamW optimizer(model.parameters(), 0.02f, 0.9f, 0.999f, 1e-8f, 0.0f);
+    const float initial_loss = nism::cross_entropy(initial_logits, targets).item();
+    float final_loss = initial_loss;
+    for (int step = 0; step < 250; ++step) {
+        auto loss = nism::cross_entropy(model.forward(tokens), targets);
+        final_loss = loss.item();
+        loss.backward();
+        optimizer.step();
+        optimizer.zero_grad();
+    }
+    assert(std::isfinite(final_loss));
+    assert(final_loss < initial_loss * 0.25f);
+    return 0;
+}

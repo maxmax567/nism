@@ -43,4 +43,31 @@ for (const auto& parameter : network.named_parameters()) {
 
 Los nombres jerárquicos se conservan en los checkpoints, por lo que una red compuesta puede guardarse y restaurarse con las mismas validaciones de forma y estructura.
 
-Este hito demuestra entrenamiento real sobre CPU, composición de redes y reanudación del optimizador sin dependencias externas. El siguiente bloque añadirá activaciones y normalización antes de construir el Transformer.
+## Primer language model causal
+
+Nism ya contiene las piezas del primer modelo de lenguaje pequeño entrenable en CPU:
+
+- `Embedding` para convertir IDs de tokens en vectores.
+- `RMSNorm` por secuencia.
+- `CausalSelfAttention` con máscara triangular causal.
+- `SwiGLU` para el feed-forward del bloque.
+- `TransformerBlock` pre-norm con conexiones residuales.
+- `LanguageModel` con cabeza de vocabulario.
+- `softmax_rows` y `cross_entropy` con gradientes automáticos.
+- `AdamW` y checkpoints compatibles con todos los parámetros anidados.
+
+Ejemplo mínimo:
+
+```cpp
+nism::LanguageModel model(/*vocab=*/32000, /*embedding=*/256,
+                         /*feedforward=*/1024, /*layers=*/4);
+nism::AdamW optimizer(model.parameters(), 3e-4f);
+
+auto logits = model.forward(token_ids); // [sequence, vocabulary]
+auto loss = nism::cross_entropy(logits, next_token_ids);
+loss.backward();
+optimizer.step();
+optimizer.zero_grad();
+```
+
+El test `language-model-test` entrena un modelo causal diminuto y verifica que hace overfitting sobre una secuencia pequeña. Esta implementación es deliberadamente CPU/f32 y sirve como referencia funcional; todavía faltan tokenizer, batching, posiciones aprendidas/rotatorias, KV cache, mixed precision y los kernels CUDA optimizados antes de escalar a modelos grandes.

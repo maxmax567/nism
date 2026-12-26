@@ -81,6 +81,12 @@ Tensor LanguageModel::forward(const Tensor& token_ids) const {
     for (const auto& block : blocks_) value = block->forward(value);
     return language_head_.forward(value);
 }
+std::vector<Tensor> LanguageModel::forward_batch(const Tensor& token_ids) const {
+    if (token_ids.shape().size() != 2) throw std::invalid_argument("LanguageModel::forward_batch: expected [batch, sequence]");
+    const auto batch = token_ids.shape()[0]; const auto sequence = token_ids.shape()[1]; std::vector<Tensor> result; result.reserve(batch);
+    for (std::size_t b = 0; b < batch; ++b) { std::vector<float> row(sequence); for (std::size_t t = 0; t < sequence; ++t) row[t] = token_ids.data()[b * sequence + t]; result.push_back(forward(Tensor({sequence}, std::move(row)))); }
+    return result;
+}
 std::vector<NamedParameter> LanguageModel::named_parameters() const {
     std::vector<NamedParameter> result;
     for (const auto& item : embedding_.named_parameters()) result.push_back({"embedding." + item.name, item.tensor});

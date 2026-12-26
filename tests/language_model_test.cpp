@@ -9,6 +9,9 @@ int main() {
     assert(model.named_parameters().size() > 0);
     const auto initial_logits = model.forward(tokens);
     assert(initial_logits.shape() == std::vector<std::size_t>({4, 3}));
+    const auto batched_logits = model.forward_batch(nism::Tensor({2, 4}, {0.0f, 1.0f, 2.0f, 0.0f, 1.0f, 2.0f, 0.0f, 1.0f}));
+    assert(batched_logits.size() == 2);
+    assert(batched_logits[0].shape() == std::vector<std::size_t>({4, 3}));
     nism::AdamW optimizer(model.parameters(), 0.02f, 0.9f, 0.999f, 1e-8f, 0.0f);
     const float initial_loss = nism::cross_entropy(initial_logits, targets).item();
     float final_loss = initial_loss;

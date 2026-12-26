@@ -71,6 +71,7 @@ public:
     LanguageModel(std::size_t vocabulary_size, std::size_t embedding_dimension,
                   std::size_t feedforward_dimension, std::size_t layers = 1);
     [[nodiscard]] Tensor forward(const Tensor& token_ids) const override;
+    [[nodiscard]] std::vector<Tensor> forward_batch(const Tensor& token_ids) const;
     [[nodiscard]] Tensor logits(const Tensor& token_ids) const { return forward(token_ids); }
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
     [[nodiscard]] std::size_t vocabulary_size() const noexcept { return vocabulary_size_; }

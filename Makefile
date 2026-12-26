@@ -99,6 +99,7 @@ test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/la
 cuda: | $(BUILD)
 	@command -v nvcc >/dev/null || (echo "nvcc is required for the CUDA target"; exit 1)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/ternary_matvec.cu -o $(BUILD)/ternary_matvec.o
+	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/batched_matmul.cu -o $(BUILD)/batched_matmul.o
 
 imgui: | $(BUILD)
 	@test -f $(IMGUI_DIR)/imgui.h || (echo "Dear ImGui submodule is missing; run git submodule update --init"; exit 1)

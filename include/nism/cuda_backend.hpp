@@ -14,4 +14,14 @@ void ternary_matvec(
     int cols,
     float scale);
 
+// Batched row-major matrix multiplication: C[b,m,n] = A[b,m,k] * B[k,n].
+void batched_matmul(
+    const float* a,
+    const float* b,
+    float* c,
+    int batch,
+    int rows,
+    int inner,
+    int cols);
+
 } // namespace nism::cuda_backend

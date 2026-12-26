@@ -15,8 +15,13 @@ El backend CUDA incluye ahora:
 - `cuda_runtime::DeviceBuffer`: memoria device con ownership RAII, `upload()` y `download()`.
 - `cuda_runtime::Stream`: stream no bloqueante con sincronización explícita.
 - `cuda_runtime::CudaTensor`: shape + almacenamiento device, conversión a/desde `Tensor` y wrappers de `batched_matmul`/RMSNorm.
+- `cuda_runtime::CudaLinear`: pesos y bias subidos una vez a VRAM, con forward `[B,T,D] -> [B,T,O]`.
+- `embedding_lookup`: embedding por índices sin construir one-hot.
+- `batched_add_bias` y `add`: bias 3D y conexiones residuales en device.
+- `swiglu`: activación `gate * sigmoid(value)` en device.
+- `causal_attention`: atención causal batched con máscara triangular implícita.
 
-Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. La primera vertical de forward device ya puede cargar tensores CPU, mantenerlos en VRAM, ejecutar `batched_matmul`/RMSNorm y recuperar el resultado. Todavía falta el backward CUDA y sustituir todos los bloques de `LanguageModel`.
+Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. Con las nuevas primitivas ya se puede ensamblar el forward device de un bloque transformer: embedding, proyecciones, RMSNorm, atención causal, residuales, SwiGLU y proyección final. Aún falta crear el caché persistente de pesos de `LanguageModel`, conectar todos los bloques en una única función de alto nivel y añadir backward CUDA.
 
 Compilación:
 

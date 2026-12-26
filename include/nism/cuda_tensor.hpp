@@ -37,11 +37,41 @@ private:
     DeviceBuffer buffer_;
 };
 
+class CudaLinear {
+public:
+    CudaLinear(const Tensor& weight, const Tensor& bias, const Stream* stream = nullptr);
+    [[nodiscard]] CudaTensor forward(const CudaTensor& input, const Stream* stream = nullptr) const;
+    [[nodiscard]] const CudaTensor& weight() const noexcept { return weight_; }
+    [[nodiscard]] const CudaTensor& bias() const noexcept { return bias_; }
+
+private:
+    CudaTensor weight_;
+    CudaTensor bias_;
+};
+
 CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights,
                           std::size_t batch, std::size_t rows, std::size_t inner,
                           std::size_t cols, const Stream* stream = nullptr);
 
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon = 1e-5f,
+                            const Stream* stream = nullptr);
+
+CudaTensor embedding_lookup(const CudaTensor& token_ids, const CudaTensor& weights,
+                            std::size_t batch, std::size_t sequence,
+                            std::size_t vocabulary, std::size_t dimension,
+                            const Stream* stream = nullptr);
+
+CudaTensor batched_add_bias(const CudaTensor& input, const CudaTensor& bias,
+                            const Stream* stream = nullptr);
+
+CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
+               const Stream* stream = nullptr);
+
+CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& value,
+                  const Stream* stream = nullptr);
+
+CudaTensor causal_attention(const CudaTensor& query, const CudaTensor& key,
+                            const CudaTensor& value, float scale,
                             const Stream* stream = nullptr);
 
 } // namespace nism::cuda_runtime

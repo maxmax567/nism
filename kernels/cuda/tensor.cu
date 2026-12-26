@@ -1,6 +1,8 @@
 #include "nism/cuda_tensor.hpp"
 #include "nism/cuda_backend.hpp"
 
+#include <cuda_runtime.h>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -18,68 +20,153 @@ std::size_t checked_numel(const std::vector<std::size_t>& shape) {
     }
     return result;
 }
+void check(cudaError_t error) {
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+}
+cudaStream_t native_stream(const Stream* stream) {
+    return stream ? static_cast<cudaStream_t>(stream->native_handle()) : nullptr;
+}
+__global__ void embedding_kernel(const float* token_ids, const float* weights, float* output,
+                                 int batch, int sequence, int vocabulary, int dimension) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = batch * sequence * dimension;
+    if (index >= total) return;
+    const int d = index % dimension;
+    const int token_position = index / dimension;
+    const int token = static_cast<int>(token_ids[token_position]);
+    output[index] = (token >= 0 && token < vocabulary) ? weights[token * dimension + d] : 0.0f;
+}
+__global__ void bias_kernel(const float* input, const float* bias, float* output,
+                            int total_rows, int dimension) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= total_rows * dimension) return;
+    output[index] = input[index] + bias[index % dimension];
+}
+__global__ void add_kernel(const float* lhs, const float* rhs, float* output, int total) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < total) output[index] = lhs[index] + rhs[index];
+}
+__global__ void swiglu_kernel(const float* gate, const float* value, float* output, int total) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < total) {
+        const float sigmoid = 1.0f / (1.0f + expf(-value[index]));
+        output[index] = gate[index] * sigmoid;
+    }
+}
+__global__ void attention_kernel(const float* query, const float* key, const float* value,
+                                 float* output, int batch, int sequence, int dimension, float scale) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = batch * sequence * dimension;
+    if (index >= total) return;
+    const int d = index % dimension;
+    const int row = (index / dimension) % sequence;
+    const int b = index / (sequence * dimension);
+    float maximum = -CUDART_INF_F;
+    for (int j = 0; j <= row; ++j) {
+        float score = 0.0f;
+        for (int k = 0; k < dimension; ++k) {
+            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
+        }
+        maximum = fmaxf(maximum, score * scale);
+    }
+    float denominator = 0.0f;
+    for (int j = 0; j <= row; ++j) {
+        float score = 0.0f;
+        for (int k = 0; k < dimension; ++k) {
+            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
+        }
+        denominator += expf(score * scale - maximum);
+    }
+    float result = 0.0f;
+    for (int j = 0; j <= row; ++j) {
+        float score = 0.0f;
+        for (int k = 0; k < dimension; ++k) {
+            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
+        }
+        result += (expf(score * scale - maximum) / denominator) * value[(b * sequence + j) * dimension + d];
+    }
+    output[index] = result;
+}
 }
 
 CudaTensor::CudaTensor(std::vector<std::size_t> shape) { resize(std::move(shape)); }
-
 CudaTensor::CudaTensor(std::vector<std::size_t> shape, const std::vector<float>& host_data, const Stream* stream)
-    : CudaTensor(std::move(shape)) {
-    upload(host_data, stream);
-}
-
+    : CudaTensor(std::move(shape)) { upload(host_data, stream); }
 void CudaTensor::resize(std::vector<std::size_t> shape) {
     const auto elements = checked_numel(shape);
     shape_ = std::move(shape);
     numel_ = elements;
     buffer_.resize(numel_ * sizeof(float));
 }
-
 void CudaTensor::upload(const std::vector<float>& host_data, const Stream* stream) {
     if (host_data.size() != numel_) throw std::invalid_argument("nism cuda: host tensor size mismatch");
     buffer_.upload(host_data.data(), host_data.size() * sizeof(float), stream);
     if (stream) stream->synchronize();
 }
-
 std::vector<float> CudaTensor::download(const Stream* stream) const {
     std::vector<float> result(numel_);
     buffer_.download(result.data(), result.size() * sizeof(float), stream);
     if (stream) stream->synchronize();
     return result;
 }
+Tensor CudaTensor::to_cpu(const Stream* stream) const { return Tensor(shape_, download(stream)); }
 
-Tensor CudaTensor::to_cpu(const Stream* stream) const {
-    return Tensor(shape_, download(stream));
+CudaLinear::CudaLinear(const Tensor& weight, const Tensor& bias, const Stream* stream)
+    : weight_(weight.shape(), weight.data(), stream), bias_(bias.shape(), bias.data(), stream) {
+    if (weight.shape().size() != 2 || bias.shape().size() != 1 || weight.shape()[1] != bias.shape()[0]) {
+        throw std::invalid_argument("nism cuda: invalid linear parameter shapes");
+    }
 }
 
-CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights,
-                          std::size_t batch, std::size_t rows, std::size_t inner,
-                          std::size_t cols, const Stream* stream) {
-    if (input.shape() != std::vector<std::size_t>{batch, rows, inner} ||
-        weights.shape() != std::vector<std::size_t>{inner, cols}) {
-        throw std::invalid_argument("nism cuda: batched_matmul shape mismatch");
+CudaTensor CudaLinear::forward(const CudaTensor& input, const Stream* stream) const {
+    if (input.shape().size() != 3 || input.shape()[2] != weight_.shape()[0]) {
+        throw std::invalid_argument("nism cuda: linear input shape mismatch");
     }
+    const auto& shape = input.shape();
+    auto projected = batched_matmul(input, weight_, shape[0], shape[1], shape[2], weight_.shape()[1], stream);
+    return batched_add_bias(projected, bias_, stream);
+}
+
+CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights, std::size_t batch, std::size_t rows, std::size_t inner, std::size_t cols, const Stream* stream) {
+    if (input.shape() != std::vector<std::size_t>{batch, rows, inner} || weights.shape() != std::vector<std::size_t>{inner, cols}) throw std::invalid_argument("nism cuda: batched_matmul shape mismatch");
     CudaTensor output({batch, rows, cols});
-    cuda_backend::batched_matmul(static_cast<const float*>(input.data()),
-                                 static_cast<const float*>(weights.data()),
-                                 static_cast<float*>(output.data()),
-                                 static_cast<int>(batch), static_cast<int>(rows),
-                                 static_cast<int>(inner), static_cast<int>(cols),
-                                 stream ? stream->native_handle() : nullptr);
+    cuda_backend::batched_matmul(static_cast<const float*>(input.data()), static_cast<const float*>(weights.data()), static_cast<float*>(output.data()), static_cast<int>(batch), static_cast<int>(rows), static_cast<int>(inner), static_cast<int>(cols), stream ? stream->native_handle() : nullptr);
     if (stream) stream->synchronize();
     return output;
 }
-
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon, const Stream* stream) {
     if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: RMSNorm expects [B,T,D]");
-    const auto& shape = input.shape();
-    CudaTensor output(shape);
-    cuda_backend::batched_rms_norm(static_cast<const float*>(input.data()),
-                                   static_cast<float*>(output.data()),
-                                   static_cast<int>(shape[0]), static_cast<int>(shape[1]),
-                                   static_cast<int>(shape[2]), epsilon,
-                                   stream ? stream->native_handle() : nullptr);
+    const auto& shape = input.shape(); CudaTensor output(shape);
+    cuda_backend::batched_rms_norm(static_cast<const float*>(input.data()), static_cast<float*>(output.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]), epsilon, stream ? stream->native_handle() : nullptr);
     if (stream) stream->synchronize();
     return output;
 }
-
+CudaTensor embedding_lookup(const CudaTensor& token_ids, const CudaTensor& weights, std::size_t batch, std::size_t sequence, std::size_t vocabulary, std::size_t dimension, const Stream* stream) {
+    if (token_ids.shape() != std::vector<std::size_t>{batch, sequence} || weights.shape() != std::vector<std::size_t>{vocabulary, dimension}) throw std::invalid_argument("nism cuda: embedding shape mismatch");
+    CudaTensor output({batch, sequence, dimension});
+    embedding_kernel<<<(static_cast<int>(output.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(token_ids.data()), static_cast<const float*>(weights.data()), static_cast<float*>(output.data()), static_cast<int>(batch), static_cast<int>(sequence), static_cast<int>(vocabulary), static_cast<int>(dimension));
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
+CudaTensor batched_add_bias(const CudaTensor& input, const CudaTensor& bias, const Stream* stream) {
+    if (input.shape().size() != 3 || bias.shape().size() != 1 || input.shape()[2] != bias.shape()[0]) throw std::invalid_argument("nism cuda: bias shape mismatch");
+    CudaTensor output(input.shape()); const int rows = static_cast<int>(input.shape()[0] * input.shape()[1]); const int dim = static_cast<int>(input.shape()[2]);
+    bias_kernel<<<(rows * dim + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(input.data()), static_cast<const float*>(bias.data()), static_cast<float*>(output.data()), rows, dim);
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
+CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs, const Stream* stream) {
+    if (lhs.shape() != rhs.shape()) throw std::invalid_argument("nism cuda: add shape mismatch"); CudaTensor output(lhs.shape());
+    add_kernel<<<(static_cast<int>(lhs.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(lhs.data()), static_cast<const float*>(rhs.data()), static_cast<float*>(output.data()), static_cast<int>(lhs.numel()));
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
+CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& value, const Stream* stream) {
+    if (gate.shape() != value.shape()) throw std::invalid_argument("nism cuda: SwiGLU shape mismatch"); CudaTensor output(gate.shape());
+    swiglu_kernel<<<(static_cast<int>(gate.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(gate.data()), static_cast<const float*>(value.data()), static_cast<float*>(output.data()), static_cast<int>(gate.numel()));
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
+CudaTensor causal_attention(const CudaTensor& query, const CudaTensor& key, const CudaTensor& value, float scale, const Stream* stream) {
+    if (query.shape().size() != 3 || key.shape() != query.shape() || value.shape() != query.shape() || scale <= 0.0f) throw std::invalid_argument("nism cuda: attention shape mismatch");
+    CudaTensor output(query.shape()); const auto& shape = query.shape();
+    attention_kernel<<<(static_cast<int>(output.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(query.data()), static_cast<const float*>(key.data()), static_cast<const float*>(value.data()), static_cast<float*>(output.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]), scale);
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
 } // namespace nism::cuda_runtime

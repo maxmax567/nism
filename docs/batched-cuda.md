@@ -14,8 +14,9 @@ El backend CUDA incluye ahora:
 - `batched_rms_norm`: normalización RMS por cada fila `[B, M, N]`.
 - `cuda_runtime::DeviceBuffer`: memoria device con ownership RAII, `upload()` y `download()`.
 - `cuda_runtime::Stream`: stream no bloqueante con sincronización explícita.
+- `cuda_runtime::CudaTensor`: shape + almacenamiento device, conversión a/desde `Tensor` y wrappers de `batched_matmul`/RMSNorm.
 
-Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. Todavía falta conectar esta capa al almacenamiento de `Tensor` y al backward CUDA.
+Los kernels comparten el layout row-major de las primitivas CPU y aceptan un stream opcional. `DeviceBuffer` permite mantener activaciones y pesos en VRAM entre operaciones, evitando copias implícitas; las copias se pueden asociar a un `Stream` y sincronizarse cuando el consumidor necesite los datos. La multiplicación tiled asume que `B` es una matriz compartida `[K,N]` para todo el batch, igual que la API actual. La primera vertical de forward device ya puede cargar tensores CPU, mantenerlos en VRAM, ejecutar `batched_matmul`/RMSNorm y recuperar el resultado. Todavía falta el backward CUDA y sustituir todos los bloques de `LanguageModel`.
 
 Compilación:
 

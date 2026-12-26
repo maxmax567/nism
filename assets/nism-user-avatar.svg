@@ -1,17 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">Avatar de usuario de Nism</title>
-  <desc id="desc">Avatar geométrico oscuro con detalles cian para el proyecto Nism.</desc>
-  <defs>
-    <linearGradient id="hood" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b2433"/><stop offset="1" stop-color="#0b111d"/></linearGradient>
-    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#596579"/><stop offset="1" stop-color="#252e3c"/></linearGradient>
-  </defs>
-  <path fill="url(#hood)" stroke="#273448" stroke-width="4" d="M25 238c10-53 43-78 103-78s93 25 103 78H25Z"/>
-  <path fill="#111a28" stroke="#344257" stroke-width="4" d="m55 89 18-51 39 25 39-25 38 51-13 74H80L55 89Z"/>
-  <path fill="url(#face)" stroke="#68768a" stroke-width="3" d="M72 92c0-38 25-59 56-59s56 21 56 59v47c-10 28-30 43-56 43s-46-15-56-43V92Z"/>
-  <path fill="#202a3a" d="m78 82 23-35 27 20 27-20 23 35-25-14-25 16-25-16-25 14Z"/>
-  <path fill="#1b2433" d="M91 103h25l-12 9-13-4Zm49 0h25l-13 5-12-9Z"/>
-  <path fill="#22e6ef" d="M94 106h13l-7 5-6-2Zm55 0h13l-6 3-7-5Z"/>
-  <path fill="#22e6ef" d="M121 77h14l-7 8-7-8Zm-6 62c8 8 18 8 26 0-3 14-23 14-26 0Z"/>
-  <path fill="none" stroke="#22e6ef" stroke-linecap="round" stroke-width="4" d="M128 181v35"/>
-  <path fill="#22e6ef" d="m119 195 9 9 9-9-9-9Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Avatar triangular de usuario Nism</title>
+  <path d="M128 28 232 220H24Z" fill="#111827"/>
+  <path d="m128 55 76 140H52Z" fill="#20dfe8"/>
+  <path d="m128 82 47 86H81Z" fill="#111827"/>
 </svg>

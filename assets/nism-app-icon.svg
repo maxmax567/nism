@@ -1,19 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">Icono de Nism</title>
-  <desc id="desc">Símbolo N geométrico con conexiones neuronales en cian y violeta.</desc>
-  <defs>
-    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#21e7ef"/><stop offset="1" stop-color="#7946e8"/></linearGradient>
-    <filter id="glow"><feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-  </defs>
-  <path fill="#111827" stroke="#334155" stroke-width="5" d="M47 41h37l44 82V41h36v174h-36L83 133v82H47Z"/>
-  <path fill="url(#core)" filter="url(#glow)" d="M117 41h38v174h-38l-43-82V41h38l43 82V41h-38Z" opacity=".96"/>
-  <path fill="#0d1422" d="M78 41h38l43 82v36l-43-82H78Z"/>
-  <g fill="none" stroke="#22e6ef" stroke-linecap="round" stroke-width="3">
-    <path d="M45 201 20 219m25-38-28 4m28-25-25-17"/>
-  </g>
-  <g fill="none" stroke="#8b5cf6" stroke-linecap="round" stroke-width="3">
-    <path d="M211 55 238 38m-27 43 29-4m-29 29 25 16"/>
-  </g>
-  <g fill="#22e6ef"><circle cx="19" cy="219" r="5"/><circle cx="17" cy="185" r="5"/><circle cx="20" cy="152" r="5"/></g>
-  <g fill="#8b5cf6"><circle cx="238" cy="38" r="5"/><circle cx="240" cy="77" r="5"/><circle cx="236" cy="122" r="5"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Nism</title>
+  <path d="M52 211 83 45h35l38 98 18-98h36l-31 166h-35L106 112l-18 99Z" fill="#111827"/>
+  <path d="m81 211 31-166h28l39 99-13 67h-35l-25-99-18 99Z" fill="#20dfe8" opacity=".96"/>
 </svg>

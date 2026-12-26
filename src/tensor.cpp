@@ -343,6 +343,16 @@ Tensor cross_entropy(const Tensor& logits, const Tensor& targets) {
     return result;
 }
 
+Tensor masked_cross_entropy(const Tensor& logits, const Tensor& targets, const Tensor& mask) {
+    if (logits.shape().size() != 2 || targets.shape().size() != 1 || mask.shape() != targets.shape() || logits.shape()[0] != targets.numel()) throw std::invalid_argument("masked_cross_entropy: incompatible shapes");
+    const auto rows = logits.shape()[0]; const auto cols = logits.shape()[1]; std::vector<float> probabilities(logits.numel()); float loss = 0.0f; float weight = 0.0f;
+    for (std::size_t i = 0; i < rows; ++i) { float maximum = logits.data()[i * cols]; for (std::size_t j = 1; j < cols; ++j) maximum = std::max(maximum, logits.data()[i * cols + j]); float total = 0.0f; for (std::size_t j = 0; j < cols; ++j) { probabilities[i * cols + j] = std::exp(logits.data()[i * cols + j] - maximum); total += probabilities[i * cols + j]; } const auto target = static_cast<std::size_t>(targets.data()[i]); if (target >= cols) throw std::invalid_argument("masked_cross_entropy: target out of range"); for (std::size_t j = 0; j < cols; ++j) probabilities[i * cols + j] /= total; weight += mask.data()[i]; loss -= mask.data()[i] * std::log(probabilities[i * cols + target]); }
+    if (weight == 0.0f) return Tensor::scalar(0.0f, logits.requires_grad());
+    loss /= weight; auto result = Tensor::scalar(loss, logits.requires_grad());
+    if (result.requires_grad()) result.impl_->node = std::make_shared<AutogradNode>(AutogradNode{{logits.impl_}, [input = logits.impl_, probabilities = std::move(probabilities), targets_data = targets.data(), mask_data = mask.data(), rows, cols, weight](const std::vector<float>& grad) { for (std::size_t i = 0; i < rows; ++i) for (std::size_t j = 0; j < cols; ++j) { const float value = probabilities[i * cols + j] - (j == static_cast<std::size_t>(targets_data[i]) ? 1.0f : 0.0f); accumulate(input, i * cols + j, grad[0] * mask_data[i] * value / weight); } }});
+    return result;
+}
+
 Tensor mean_squared_error(const Tensor& prediction, const Tensor& target) {
     check_same_shape(prediction, target, "mean_squared_error");
     float loss = 0.0f;

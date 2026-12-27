@@ -13,6 +13,7 @@ Esta wiki reúne la arquitectura, la API, los formatos, el entrenamiento, la est
 - [LLM de 100M con tres Expert Cells de 20M](llm-100m-3-experts.md)
 - [Formato `.nixprt` v0.1](../nixprt-v0.1.md)
 - [Batches, Trainer y CUDA](../batched-cuda.md)
+- [Licencia Apache 2.0](../../LICENSE)
 
 ## Estado de esta wiki
 

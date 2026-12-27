@@ -15,6 +15,10 @@ Repositorio inicial. Esta primera iteración contiene un núcleo C++20 CPU porta
 - Expertos y Expert Cells intercambiables: `.nixprt`.
 - RISC-V: backend experimental con ruta escalar portable y detección opcional de RVV.
 
+## Licencia
+
+Nism se distribuye bajo la [Apache License 2.0](LICENSE). Esta licencia permite usar, modificar, distribuir y utilizar comercialmente Nism, incluyendo integrarlo en productos o componentes propietarios, siempre respetando sus condiciones de redistribución y atribución. Las dependencias de terceros conservan sus propias licencias.
+
 ## Compilar
 
 ```bash

@@ -1,10 +1,12 @@
-# Mini wiki de Nism
+# Wiki técnica de Nism
 
-Esta wiki reúne los pasos rápidos para compilar Nism, probar sus backends y preparar un modelo heterogéneo con Expert Cells.
+Esta wiki reúne la arquitectura, la API, los formatos, el entrenamiento, la estrategia hot/cold y las instrucciones de compilación de Nism.
 
 ## Rutas principales
 
 - [Compilación y uso básico](usage.md)
+- [Guía técnica completa](complete-guide.md)
+- [Política hot/cold de Expert Cells](hot-cold.md)
 - [Backend RISC-V experimental](riscv.md)
 - [LLM de 100M con tres Expert Cells de 20M](llm-100m-3-experts.md)
 - [Formato `.nixprt` v0.1](../nixprt-v0.1.md)

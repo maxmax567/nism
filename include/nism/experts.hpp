@@ -4,11 +4,53 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace nism {
 
 enum class RoutingMode { Soft, Top1 };
+
+enum class ExpertDevice { CPU, CUDA };
+enum class PlacementMode { Manual, Automatic };
+
+struct ExpertUsageStats {
+    std::size_t calls = 0;
+    std::size_t tokens = 0;
+    std::size_t last_tokens = 0;
+    std::size_t cpu_dispatches = 0;
+    std::size_t cuda_dispatches = 0;
+};
+
+class ExpertPlacementPolicy {
+public:
+    explicit ExpertPlacementPolicy(std::size_t expert_count);
+
+    void set_mode(PlacementMode mode) noexcept { mode_ = mode; }
+    [[nodiscard]] PlacementMode mode() const noexcept { return mode_; }
+    void set_gpu_capacity(std::size_t expert_count);
+    [[nodiscard]] std::size_t gpu_capacity() const noexcept { return gpu_capacity_; }
+    void set_cpu_batch_threshold(std::size_t token_count);
+    [[nodiscard]] std::size_t cpu_batch_threshold() const noexcept { return cpu_batch_threshold_; }
+    void set_preferred_device(std::size_t expert_index, ExpertDevice device);
+    [[nodiscard]] ExpertDevice preferred_device(std::size_t expert_index) const;
+    [[nodiscard]] bool gpu_resident(std::size_t expert_index) const;
+    [[nodiscard]] bool should_use_cuda(std::size_t expert_index, std::size_t token_count) const;
+    [[nodiscard]] const std::vector<ExpertUsageStats>& usage() const noexcept { return usage_; }
+    void observe(const std::vector<std::size_t>& routes);
+    void record_dispatch(std::size_t expert_index, std::size_t token_count, bool cuda);
+
+private:
+    void validate_index(std::size_t expert_index) const;
+    void refresh_automatic_residency();
+
+    PlacementMode mode_ = PlacementMode::Automatic;
+    std::size_t gpu_capacity_ = 0;
+    std::size_t cpu_batch_threshold_ = 32;
+    std::vector<ExpertDevice> preferred_devices_;
+    std::vector<bool> gpu_resident_;
+    std::vector<ExpertUsageStats> usage_;
+};
 
 class ExpertRouter final : public Module {
 public:
@@ -38,6 +80,12 @@ public:
     [[nodiscard]] std::vector<std::size_t> token_counts() const;
     [[nodiscard]] Tensor load_balance_loss() const;
     [[nodiscard]] std::size_t size() const noexcept { return experts_.size(); }
+    void set_placement_mode(PlacementMode mode) noexcept { placement_.set_mode(mode); }
+    [[nodiscard]] PlacementMode placement_mode() const noexcept { return placement_.mode(); }
+    void set_gpu_expert_capacity(std::size_t expert_count) { placement_.set_gpu_capacity(expert_count); }
+    void set_cpu_batch_threshold(std::size_t token_count) { placement_.set_cpu_batch_threshold(token_count); }
+    void set_expert_device(std::size_t expert_index, ExpertDevice device) { placement_.set_preferred_device(expert_index, device); }
+    [[nodiscard]] const ExpertPlacementPolicy& placement_policy() const noexcept { return placement_; }
 
 private:
     ExpertRouter router_;
@@ -45,6 +93,7 @@ private:
     RoutingMode mode_ = RoutingMode::Soft;
     mutable std::vector<std::size_t> last_routes_;
     mutable std::vector<float> last_probabilities_;
+    mutable ExpertPlacementPolicy placement_;
 };
 
 } // namespace nism

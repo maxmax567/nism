@@ -39,6 +39,12 @@ int main() {
     input.zero_grad();
     output = bank.forward(input);
     assert(output.shape() == input.shape());
+    bank.set_placement_mode(nism::PlacementMode::Manual);
+    bank.set_expert_device(0, nism::ExpertDevice::CPU);
+    bank.set_cpu_batch_threshold(2);
+    output = bank.forward(input);
+    assert(output.shape() == input.shape());
+    assert(bank.placement_policy().usage()[0].cpu_dispatches > 0);
     auto top1_loss = nism::mean_squared_error(output, nism::Tensor::zeros({6, 4}));
     top1_loss.backward();
     float input_gradient = 0.0f;

@@ -28,7 +28,7 @@ Backend RISC-V experimental:
 make riscv
 ```
 
-La mini wiki de uso y arquitectura está en [`docs/wiki`](docs/wiki/README.md). Incluye una receta para un LLM de aproximadamente 100M con tres Expert Cells de 20M.
+La wiki técnica completa está en [`docs/wiki`](docs/wiki/README.md). Incluye arquitectura, entrenamiento modular, formatos `.nism`/`.nixprt`, CUDA, Colab, Nism Studio, la receta jerárquica de aproximadamente 100M y la política hot/cold para distribuir Expert Cells entre GPU, RAM y CPU.
 
 ## Estructura
 

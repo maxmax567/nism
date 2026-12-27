@@ -1,5 +1,6 @@
 #include "nism/cuda_language_model.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <iostream>

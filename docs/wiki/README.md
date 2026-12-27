@@ -7,6 +7,7 @@ Esta wiki reúne la arquitectura, la API, los formatos, el entrenamiento, la est
 - [Compilación y uso básico](usage.md)
 - [Guía técnica completa](complete-guide.md)
 - [Política hot/cold de Expert Cells](hot-cold.md)
+- [HierarchicalLanguageModel y dispatcher CUDA](hierarchical-model.md)
 - [Backend RISC-V experimental](riscv.md)
 - [LLM de 100M con tres Expert Cells de 20M](llm-100m-3-experts.md)
 - [Formato `.nixprt` v0.1](../nixprt-v0.1.md)

@@ -13,6 +13,8 @@ DATA_OBJ := $(BUILD)/data.o
 TRAINER_OBJ := $(BUILD)/trainer.o
 RISCV_OBJ := $(BUILD)/riscv_backend.o
 EXPERTS_OBJ := $(BUILD)/experts.o
+HIERARCHICAL_MODEL_OBJ := $(BUILD)/hierarchical_model.o
+CUDA_DISPATCHER_OBJ := $(BUILD)/cuda_dispatcher.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
@@ -21,7 +23,7 @@ RISCV_CXX ?= riscv64-linux-gnu-g++
 
 .PHONY: all clean test imgui cuda riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -39,6 +41,12 @@ $(TRAINING_OBJ): src/training.cpp include/nism/training.hpp include/nism/tensor.
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(LANGUAGE_MODEL_OBJ): src/language_model.cpp include/nism/language_model.hpp include/nism/training.hpp include/nism/tensor.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(HIERARCHICAL_MODEL_OBJ): src/hierarchical_model.cpp include/nism/hierarchical_model.hpp include/nism/experts.hpp include/nism/language_model.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(CUDA_DISPATCHER_OBJ): src/cuda_dispatcher.cpp include/nism/cuda_dispatcher.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUILD)
@@ -69,6 +77,9 @@ $(BUILD)/freeze-test: tests/freeze_test.cpp $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BU
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/language-model-test: tests/language_model_test.cpp $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/hierarchical-model-test: tests/hierarchical_model_test.cpp $(HIERARCHICAL_MODEL_OBJ) $(CUDA_DISPATCHER_OBJ) $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/data-test: tests/data_test.cpp $(DATA_OBJ) $(TENSOR_OBJ) | $(BUILD)
@@ -116,12 +127,13 @@ $(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OB
 $(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/training-test
 	$(BUILD)/freeze-test
 	$(BUILD)/language-model-test
+	$(BUILD)/hierarchical-model-test
 	$(BUILD)/data-test
 	$(BUILD)/trainer-test
 	$(BUILD)/riscv-backend-test

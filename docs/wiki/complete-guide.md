@@ -31,6 +31,8 @@ Nism sigue estos principios:
 - Dispatch Top-1 CPU por `gather_rows`/`scatter_rows` diferenciables.
 - Entrenamiento aislado de un experto.
 - Política hot/cold para registrar preferencias CPU/CUDA, capacidad de expertos residentes, umbral de lote, promociones automáticas y estadísticas de dispatch.
+- `HierarchicalLanguageModel` CPU con router principal lenguaje/matemáticas y router secundario español/inglés.
+- `CudaExpertDispatcher` host-side con agrupación de tokens, presupuesto de bytes y fallback CPU.
 - Pruebas nativas ejecutables con `make test`.
 - Kernels CUDA separados y forward CUDA experimental.
 - Formato inicial `.nixprt`.
@@ -38,7 +40,7 @@ Nism sigue estos principios:
 
 ### En desarrollo
 
-- `HierarchicalLanguageModel` completo con router lenguaje/matemáticas y router español/inglés.
+- Integración del `HierarchicalLanguageModel` con backward batched optimizado; la ruta actual de entrenamiento usa secuencias individuales para conservar autograd.
 - Migración real de pesos y activaciones entre RAM y VRAM.
 - Caché CUDA LRU real con eventos y streams.
 - FP16/BF16 ejecutable de extremo a extremo.

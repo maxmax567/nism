@@ -23,7 +23,7 @@ RISCV_CXX ?= riscv64-linux-gnu-g++
 
 .PHONY: all clean test imgui cuda riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -110,6 +110,9 @@ $(BUILD)/train-wikipedia-cpu: examples/train_wikipedia_cpu.cpp $(TRAINER_OBJ) $(
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/train-single-expert: examples/train_single_expert.cpp $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/train-hierarchical: examples/train_hierarchical.cpp $(HIERARCHICAL_MODEL_OBJ) $(EXPERTS_OBJ) $(TRAINER_OBJ) $(DATA_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(STUDIO_OBJ): apps/nism-studio/src/studio.cpp apps/nism-studio/include/studio.hpp | $(BUILD)

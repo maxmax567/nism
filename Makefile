@@ -21,7 +21,7 @@ STUDIO_EXEC_OBJ := $(BUILD)/execution.o
 CUDA_ARCH ?= sm_86
 RISCV_CXX ?= riscv64-linux-gnu-g++
 
-.PHONY: all clean test imgui cuda riscv
+.PHONY: all clean test imgui cuda cuda-test riscv
 
 all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
 
@@ -152,6 +152,13 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/runtime.cu -o $(BUILD)/cuda_runtime.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/tensor.cu -o $(BUILD)/cuda_tensor.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
+
+cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_forward_test.cpp \
+		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
+		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
+		$(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-forward-test
+	$(BUILD)/cuda-forward-test
 
 riscv: | $(BUILD)
 	@command -v $(RISCV_CXX) >/dev/null || (echo "$(RISCV_CXX) is required for the RISC-V target; install a RISC-V GNU cross toolchain"; exit 1)

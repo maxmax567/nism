@@ -21,10 +21,10 @@ const Tensor* optional_parameter(const std::vector<NamedParameter>& parameters, 
 }
 
 CudaLanguageModel::CudaLanguageModel(const LanguageModel& model, const Stream* stream) {
-    const auto parameters = model.named_parameters();
-    const auto& embedding_weight = parameter(parameters, "embedding.weight");
-    const auto& head_weight = parameter(parameters, "language_head.weight");
-    const auto& head_bias = parameter(parameters, "language_head.bias");
+    const auto model_parameters = model.named_parameters();
+    const auto& embedding_weight = parameter(model_parameters, "embedding.weight");
+    const auto& head_weight = parameter(model_parameters, "language_head.weight");
+    const auto& head_bias = parameter(model_parameters, "language_head.bias");
     if (embedding_weight.shape().size() != 2 || head_weight.shape().size() != 2) {
         throw std::invalid_argument("nism cuda: invalid language model parameter rank");
     }
@@ -38,21 +38,21 @@ CudaLanguageModel::CudaLanguageModel(const LanguageModel& model, const Stream* s
 
     for (std::size_t index = 0;; ++index) {
         const auto prefix = "blocks." + std::to_string(index) + ".";
-        const auto* query_weight = optional_parameter(parameters, prefix + "attention.query.weight");
+        const auto* query_weight = optional_parameter(model_parameters, prefix + "attention.query.weight");
         if (!query_weight) break;
-        const auto& query_bias = parameter(parameters, prefix + "attention.query.bias");
-        const auto& key_weight = parameter(parameters, prefix + "attention.key.weight");
-        const auto& key_bias = parameter(parameters, prefix + "attention.key.bias");
-        const auto& value_weight = parameter(parameters, prefix + "attention.value.weight");
-        const auto& value_bias = parameter(parameters, prefix + "attention.value.bias");
-        const auto& attention_output_weight = parameter(parameters, prefix + "attention.output.weight");
-        const auto& attention_output_bias = parameter(parameters, prefix + "attention.output.bias");
-        const auto& gate_weight = parameter(parameters, prefix + "feedforward.gate.weight");
-        const auto& gate_bias = parameter(parameters, prefix + "feedforward.gate.bias");
-        const auto& feedforward_value_weight = parameter(parameters, prefix + "feedforward.value.weight");
-        const auto& feedforward_value_bias = parameter(parameters, prefix + "feedforward.value.bias");
-        const auto& feedforward_output_weight = parameter(parameters, prefix + "feedforward.output.weight");
-        const auto& feedforward_output_bias = parameter(parameters, prefix + "feedforward.output.bias");
+        const auto& query_bias = parameter(model_parameters, prefix + "attention.query.bias");
+        const auto& key_weight = parameter(model_parameters, prefix + "attention.key.weight");
+        const auto& key_bias = parameter(model_parameters, prefix + "attention.key.bias");
+        const auto& value_weight = parameter(model_parameters, prefix + "attention.value.weight");
+        const auto& value_bias = parameter(model_parameters, prefix + "attention.value.bias");
+        const auto& attention_output_weight = parameter(model_parameters, prefix + "attention.output.weight");
+        const auto& attention_output_bias = parameter(model_parameters, prefix + "attention.output.bias");
+        const auto& gate_weight = parameter(model_parameters, prefix + "feedforward.gate.weight");
+        const auto& gate_bias = parameter(model_parameters, prefix + "feedforward.gate.bias");
+        const auto& feedforward_value_weight = parameter(model_parameters, prefix + "feedforward.value.weight");
+        const auto& feedforward_value_bias = parameter(model_parameters, prefix + "feedforward.value.bias");
+        const auto& feedforward_output_weight = parameter(model_parameters, prefix + "feedforward.output.weight");
+        const auto& feedforward_output_bias = parameter(model_parameters, prefix + "feedforward.output.bias");
 
         Block block;
         block.query = std::make_unique<CudaLinear>(*query_weight, query_bias, stream);

@@ -24,9 +24,9 @@ int main() {
     const auto weight_gradient = grad_weights.download();
     assert(input_gradient.size() == input.numel());
     assert(weight_gradient.size() == weights.numel());
-    // dA = dC * W^T for the first row.
-    assert(std::abs(input_gradient[0] - 7.0f) < 1e-5f);
-    assert(std::abs(input_gradient[1] - 10.0f) < 1e-5f);
+    // dA = dC * W^T for the first row, using W[k,j].
+    assert(std::abs(input_gradient[0] - 5.0f) < 1e-5f);
+    assert(std::abs(input_gradient[1] - 11.0f) < 1e-5f);
     // dW[0,0] = sum(A[...,0] * dC[...,0]).
     assert(std::abs(weight_gradient[0] - 26.0f) < 1e-5f);
 

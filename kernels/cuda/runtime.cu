@@ -67,11 +67,13 @@ void DeviceBuffer::resize(std::size_t bytes) {
 void DeviceBuffer::upload(const void* host, std::size_t bytes, const Stream* stream) {
     if (!host || bytes > size_bytes_) throw std::invalid_argument("nism cuda: invalid upload range");
     check(cudaMemcpyAsync(data_, host, bytes, cudaMemcpyHostToDevice, as_stream(stream)));
+    if (!stream) check(cudaStreamSynchronize(nullptr));
 }
 
 void DeviceBuffer::download(void* host, std::size_t bytes, const Stream* stream) const {
     if (!host || bytes > size_bytes_) throw std::invalid_argument("nism cuda: invalid download range");
     check(cudaMemcpyAsync(host, data_, bytes, cudaMemcpyDeviceToHost, as_stream(stream)));
+    if (!stream) check(cudaStreamSynchronize(nullptr));
 }
 
 void DeviceBuffer::clear() noexcept {

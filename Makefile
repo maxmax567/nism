@@ -15,6 +15,7 @@ RISCV_OBJ := $(BUILD)/riscv_backend.o
 EXPERTS_OBJ := $(BUILD)/experts.o
 HIERARCHICAL_MODEL_OBJ := $(BUILD)/hierarchical_model.o
 CUDA_DISPATCHER_OBJ := $(BUILD)/cuda_dispatcher.o
+CUDA_OPTIMIZER_OBJ := $(BUILD)/cuda_optimizer.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
@@ -47,6 +48,9 @@ $(HIERARCHICAL_MODEL_OBJ): src/hierarchical_model.cpp include/nism/hierarchical_
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(CUDA_DISPATCHER_OBJ): src/cuda_dispatcher.cpp include/nism/cuda_dispatcher.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(CUDA_OPTIMIZER_OBJ): src/cuda_optimizer.cpp include/nism/cuda_optimizer.hpp include/nism/cuda_backend.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUILD)
@@ -152,13 +156,19 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/runtime.cu -o $(BUILD)/cuda_runtime.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/tensor.cu -o $(BUILD)/cuda_tensor.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
+	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/adamw.cu -o $(BUILD)/adamw.o
 
 cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_forward_test.cpp \
 		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
 		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
 		$(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-forward-test
-	$(BUILD)/cuda-forward-test
+		$(BUILD)/cuda-forward-test
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/cuda_optimizer.cpp -o $(BUILD)/cuda_optimizer.o
+	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_backward_test.cpp \
+		$(BUILD)/batched_matmul.o $(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o \
+		$(BUILD)/adamw.o $(BUILD)/cuda_optimizer.o -o $(BUILD)/cuda-backward-test
+	$(BUILD)/cuda-backward-test
 
 riscv: | $(BUILD)
 	@command -v $(RISCV_CXX) >/dev/null || (echo "$(RISCV_CXX) is required for the RISC-V target; install a RISC-V GNU cross toolchain"; exit 1)

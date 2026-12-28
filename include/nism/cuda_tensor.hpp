@@ -41,6 +41,9 @@ class CudaLinear {
 public:
     CudaLinear(const Tensor& weight, const Tensor& bias, const Stream* stream = nullptr);
     [[nodiscard]] CudaTensor forward(const CudaTensor& input, const Stream* stream = nullptr) const;
+    void backward(const CudaTensor& input, const CudaTensor& grad_output,
+                  CudaTensor& grad_input, CudaTensor& grad_weight,
+                  CudaTensor& grad_bias, const Stream* stream = nullptr) const;
     [[nodiscard]] const CudaTensor& weight() const noexcept { return weight_; }
     [[nodiscard]] const CudaTensor& bias() const noexcept { return bias_; }
 
@@ -52,6 +55,10 @@ private:
 CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights,
                           std::size_t batch, std::size_t rows, std::size_t inner,
                           std::size_t cols, const Stream* stream = nullptr);
+
+void batched_matmul_backward(const CudaTensor& input, const CudaTensor& weights,
+                             const CudaTensor& grad_output, CudaTensor& grad_input,
+                             CudaTensor& grad_weights, const Stream* stream = nullptr);
 
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon = 1e-5f,
                             const Stream* stream = nullptr);

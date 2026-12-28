@@ -128,12 +128,50 @@ CudaTensor CudaLinear::forward(const CudaTensor& input, const Stream* stream) co
     return batched_add_bias(projected, bias_, stream);
 }
 
+void CudaLinear::backward(const CudaTensor& input, const CudaTensor& grad_output,
+                          CudaTensor& grad_input, CudaTensor& grad_weight,
+                          CudaTensor& grad_bias, const Stream* stream) const {
+    if (input.shape().size() != 3 || grad_output.shape().size() != 3 ||
+        input.shape()[0] != grad_output.shape()[0] || input.shape()[1] != grad_output.shape()[1] ||
+        input.shape()[2] != weight_.shape()[0] || grad_output.shape()[2] != weight_.shape()[1])
+        throw std::invalid_argument("nism cuda: linear backward shape mismatch");
+    batched_matmul_backward(input, weight_, grad_output, grad_input, grad_weight, stream);
+    grad_bias.resize(bias_.shape());
+    const auto host_grad = grad_output.download(stream);
+    std::vector<float> bias_gradient(bias_.numel(), 0.0f);
+    const auto rows = grad_output.shape()[0] * grad_output.shape()[1];
+    const auto dimension = grad_output.shape()[2];
+    for (std::size_t row = 0; row < rows; ++row)
+        for (std::size_t column = 0; column < dimension; ++column)
+            bias_gradient[column] += host_grad[row * dimension + column];
+    grad_bias.upload(bias_gradient, stream);
+}
+
 CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights, std::size_t batch, std::size_t rows, std::size_t inner, std::size_t cols, const Stream* stream) {
     if (input.shape() != std::vector<std::size_t>{batch, rows, inner} || weights.shape() != std::vector<std::size_t>{inner, cols}) throw std::invalid_argument("nism cuda: batched_matmul shape mismatch");
     CudaTensor output({batch, rows, cols});
     cuda_backend::batched_matmul(static_cast<const float*>(input.data()), static_cast<const float*>(weights.data()), static_cast<float*>(output.data()), static_cast<int>(batch), static_cast<int>(rows), static_cast<int>(inner), static_cast<int>(cols), stream ? stream->native_handle() : nullptr);
     if (stream) stream->synchronize();
     return output;
+}
+void batched_matmul_backward(const CudaTensor& input, const CudaTensor& weights,
+                             const CudaTensor& grad_output, CudaTensor& grad_input,
+                             CudaTensor& grad_weights, const Stream* stream) {
+    if (input.shape().size() != 3 || weights.shape().size() != 2 || grad_output.shape().size() != 3)
+        throw std::invalid_argument("nism cuda: backward matmul expects [B,M,K], [K,N], [B,M,N]");
+    const auto& input_shape = input.shape();
+    const auto& weight_shape = weights.shape();
+    if (weight_shape[0] != input_shape[2] || grad_output.shape() != std::vector<std::size_t>{input_shape[0], input_shape[1], weight_shape[1]})
+        throw std::invalid_argument("nism cuda: backward matmul shape mismatch");
+    grad_input.resize(input_shape);
+    grad_weights.resize(weight_shape);
+    cuda_backend::batched_matmul_backward(
+        static_cast<const float*>(input.data()), static_cast<const float*>(weights.data()),
+        static_cast<const float*>(grad_output.data()), static_cast<float*>(grad_input.data()),
+        static_cast<float*>(grad_weights.data()), static_cast<int>(input_shape[0]),
+        static_cast<int>(input_shape[1]), static_cast<int>(input_shape[2]),
+        static_cast<int>(weight_shape[1]), stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
 }
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon, const Stream* stream) {
     if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: RMSNorm expects [B,T,D]");

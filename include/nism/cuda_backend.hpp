@@ -17,16 +17,24 @@ void ternary_matvec(
 
 // Batched row-major matrix multiplication: C[b,m,n] = A[b,m,k] * B[k,n].
 void batched_matmul(
-    const float* a,
-    const float* b,
-    float* c,
-    int batch,
-    int rows,
-    int inner,
-    int cols,
+    const float* a, const float* b, float* c,
+    int batch, int rows, int inner, int cols,
+    void* stream = nullptr);
+
+// Backward for C[b,m,n] = A[b,m,k] * B[k,n]. B is shared across batches.
+void batched_matmul_backward(
+    const float* a, const float* b, const float* grad_c,
+    float* grad_a, float* grad_b,
+    int batch, int rows, int inner, int cols,
     void* stream = nullptr);
 
 void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols, void* stream = nullptr);
 void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon, void* stream = nullptr);
+
+// AdamW update with bias correction. m and v are persistent device buffers.
+void adamw_update(
+    float* parameters, const float* gradients, float* first_moment, float* second_moment,
+    int elements, float learning_rate, float beta1, float beta2, float epsilon,
+    float weight_decay, float correction1, float correction2, void* stream = nullptr);
 
 } // namespace nism::cuda_backend

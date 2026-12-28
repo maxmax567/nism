@@ -173,12 +173,39 @@ void batched_matmul_backward(const CudaTensor& input, const CudaTensor& weights,
         static_cast<int>(weight_shape[1]), stream ? stream->native_handle() : nullptr);
     if (stream) stream->synchronize();
 }
+void embedding_lookup_backward(const CudaTensor& token_ids, const CudaTensor& grad_output,
+                               CudaTensor& grad_weights, std::size_t vocabulary,
+                               std::size_t dimension, const Stream* stream) {
+    if (token_ids.shape().size() != 2 || grad_output.shape().size() != 3 ||
+        grad_output.shape()[0] != token_ids.shape()[0] || grad_output.shape()[1] != token_ids.shape()[1] ||
+        grad_output.shape()[2] != dimension)
+        throw std::invalid_argument("nism cuda: embedding backward shape mismatch");
+    grad_weights.resize({vocabulary, dimension});
+    cuda_backend::embedding_backward(
+        static_cast<const float*>(token_ids.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_weights.data()), static_cast<int>(token_ids.shape()[0]),
+        static_cast<int>(token_ids.shape()[1]), static_cast<int>(vocabulary), static_cast<int>(dimension),
+        stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
+}
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon, const Stream* stream) {
     if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: RMSNorm expects [B,T,D]");
     const auto& shape = input.shape(); CudaTensor output(shape);
     cuda_backend::batched_rms_norm(static_cast<const float*>(input.data()), static_cast<float*>(output.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]), epsilon, stream ? stream->native_handle() : nullptr);
     if (stream) stream->synchronize();
     return output;
+}
+void batched_rms_norm_backward(const CudaTensor& input, const CudaTensor& grad_output,
+                               CudaTensor& grad_input, float epsilon, const Stream* stream) {
+    if (input.shape().size() != 3 || grad_output.shape() != input.shape())
+        throw std::invalid_argument("nism cuda: RMSNorm backward shape mismatch");
+    grad_input.resize(input.shape());
+    const auto& shape = input.shape();
+    cuda_backend::batched_rms_norm_backward(
+        static_cast<const float*>(input.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_input.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
+        static_cast<int>(shape[2]), epsilon, stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
 }
 CudaTensor embedding_lookup(const CudaTensor& token_ids, const CudaTensor& weights, std::size_t batch, std::size_t sequence, std::size_t vocabulary, std::size_t dimension, const Stream* stream) {
     if (token_ids.shape() != std::vector<std::size_t>{batch, sequence} || weights.shape() != std::vector<std::size_t>{vocabulary, dimension}) throw std::invalid_argument("nism cuda: embedding shape mismatch");

@@ -28,8 +28,16 @@ void batched_matmul_backward(
     int batch, int rows, int inner, int cols,
     void* stream = nullptr);
 
+void embedding_backward(
+    const float* token_ids, const float* grad_output, float* grad_weights,
+    int batch, int sequence, int vocabulary, int dimension,
+    void* stream = nullptr);
+
 void batched_softmax_rows(const float* input, float* output, int batch, int rows, int cols, void* stream = nullptr);
 void batched_rms_norm(const float* input, float* output, int batch, int rows, int cols, float epsilon, void* stream = nullptr);
+void batched_rms_norm_backward(
+    const float* input, const float* grad_output, float* grad_input,
+    int batch, int rows, int cols, float epsilon, void* stream = nullptr);
 
 // AdamW update with bias correction. m and v are persistent device buffers.
 void adamw_update(

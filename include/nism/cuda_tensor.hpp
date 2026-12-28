@@ -60,8 +60,15 @@ void batched_matmul_backward(const CudaTensor& input, const CudaTensor& weights,
                              const CudaTensor& grad_output, CudaTensor& grad_input,
                              CudaTensor& grad_weights, const Stream* stream = nullptr);
 
+void embedding_lookup_backward(const CudaTensor& token_ids, const CudaTensor& grad_output,
+                               CudaTensor& grad_weights, std::size_t vocabulary,
+                               std::size_t dimension, const Stream* stream = nullptr);
+
 CudaTensor batched_rms_norm(const CudaTensor& input, float epsilon = 1e-5f,
                             const Stream* stream = nullptr);
+void batched_rms_norm_backward(const CudaTensor& input, const CudaTensor& grad_output,
+                               CudaTensor& grad_input, float epsilon = 1e-5f,
+                               const Stream* stream = nullptr);
 
 CudaTensor embedding_lookup(const CudaTensor& token_ids, const CudaTensor& weights,
                             std::size_t batch, std::size_t sequence,

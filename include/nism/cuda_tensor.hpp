@@ -96,4 +96,7 @@ void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
                                CudaTensor& grad_value, float scale,
                                const Stream* stream = nullptr);
 
+float cross_entropy_backward(const CudaTensor& logits, const CudaTensor& targets,
+                             CudaTensor& grad_logits, const Stream* stream = nullptr);
+
 } // namespace nism::cuda_runtime

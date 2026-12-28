@@ -48,6 +48,12 @@ void causal_attention_backward(
     float* grad_query, float* grad_key, float* grad_value,
     int batch, int sequence, int dimension, float scale, void* stream = nullptr);
 
+// Cross-entropy over [batch, sequence, vocabulary] logits and [batch, sequence] targets.
+// grad_logits is the mean gradient over all target positions.
+void cross_entropy_backward(
+    const float* logits, const float* targets, float* grad_logits, float* loss,
+    int batch, int sequence, int vocabulary, void* stream = nullptr);
+
 // AdamW update with bias correction. m and v are persistent device buffers.
 void adamw_update(
     float* parameters, const float* gradients, float* first_moment, float* second_moment,

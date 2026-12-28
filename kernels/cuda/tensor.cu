@@ -180,6 +180,26 @@ __global__ void attention_grad_value_kernel(const float* query, const float* key
                 * grad_output[(batch_index * sequence + row) * dimension + d];
     grad_value[index] = result;
 }
+__global__ void cross_entropy_backward_kernel(const float* logits, const float* targets,
+                                              float* grad_logits, float* loss,
+                                              int rows, int vocabulary) {
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= rows) return;
+    const float* row_logits = logits + row * vocabulary;
+    float maximum = -CUDART_INF_F;
+    for (int column = 0; column < vocabulary; ++column) maximum = fmaxf(maximum, row_logits[column]);
+    float denominator = 0.0f;
+    for (int column = 0; column < vocabulary; ++column) denominator += expf(row_logits[column] - maximum);
+    const int target = static_cast<int>(targets[row]);
+    if (target < 0 || target >= vocabulary) return;
+    atomicAdd(loss, -(row_logits[target] - maximum - logf(denominator)) / static_cast<float>(rows));
+    const float inverse_rows = 1.0f / static_cast<float>(rows);
+    for (int column = 0; column < vocabulary; ++column) {
+        const float probability = expf(row_logits[column] - maximum) / denominator;
+        grad_logits[row * vocabulary + column] =
+            (probability - (column == target ? 1.0f : 0.0f)) * inverse_rows;
+    }
+}
 }
 
 CudaTensor::CudaTensor(std::vector<std::size_t> shape) { resize(std::move(shape)); }
@@ -368,5 +388,23 @@ void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
         static_cast<float*>(grad_value.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
         static_cast<int>(shape[2]), scale);
     check(cudaGetLastError()); if (stream) stream->synchronize();
+}
+float cross_entropy_backward(const CudaTensor& logits, const CudaTensor& targets,
+                             CudaTensor& grad_logits, const Stream* stream) {
+    if (logits.shape().size() != 3 || targets.shape().size() != 2 ||
+        logits.shape()[0] != targets.shape()[0] || logits.shape()[1] != targets.shape()[1])
+        throw std::invalid_argument("nism cuda: cross-entropy shape mismatch");
+    const auto& shape = logits.shape();
+    const int rows = static_cast<int>(shape[0] * shape[1]);
+    const int vocabulary = static_cast<int>(shape[2]);
+    grad_logits.resize(shape);
+    CudaTensor loss({1});
+    loss.upload(std::vector<float>{0.0f}, stream);
+    cross_entropy_backward_kernel<<<(rows + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(logits.data()), static_cast<const float*>(targets.data()),
+        static_cast<float*>(grad_logits.data()), static_cast<float*>(loss.data()), rows, vocabulary);
+    check(cudaGetLastError());
+    if (stream) stream->synchronize();
+    return loss.download(stream)[0];
 }
 } // namespace nism::cuda_runtime

@@ -108,6 +108,24 @@ int main() {
     assert(std::abs(updated[0] - expected_first) < 1e-5f);
     assert(std::abs(updated[1] - expected_second) < 1e-5f);
     assert(optimizer.step_count() == 1);
-    std::cout << "cuda-backward-test: matmul backward and AdamW passed\n";
+
+    CudaTensor logits({1, 2, 3}, {2.0f, 0.0f, -1.0f, 0.0f, 1.0f, 2.0f});
+    CudaTensor targets({1, 2}, {0.0f, 2.0f});
+    CudaTensor logits_gradient;
+    const float cross_entropy = nism::cuda_runtime::cross_entropy_backward(
+        logits, targets, logits_gradient);
+    const auto cross_entropy_gradient = logits_gradient.download();
+    const float first_denominator = std::exp(2.0f) + 1.0f + std::exp(-1.0f);
+    const float second_denominator = 1.0f + std::exp(1.0f) + std::exp(2.0f);
+    const float expected_loss =
+        (-std::log(std::exp(2.0f) / first_denominator) -
+         std::log(std::exp(2.0f) / second_denominator)) / 2.0f;
+    assert(std::abs(cross_entropy - expected_loss) < 1e-5f);
+    assert(std::abs(cross_entropy_gradient[0] -
+                    (std::exp(2.0f) / first_denominator - 1.0f) / 2.0f) < 1e-5f);
+    assert(std::abs(cross_entropy_gradient[1] - (1.0f / first_denominator) / 2.0f) < 1e-5f);
+    assert(std::abs(cross_entropy_gradient[5] -
+                    (std::exp(2.0f) / second_denominator - 1.0f) / 2.0f) < 1e-5f);
+    std::cout << "cuda-backward-test: backward primitives, cross-entropy and AdamW passed\n";
     return 0;
 }

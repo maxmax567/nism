@@ -54,6 +54,14 @@ __global__ void swiglu_kernel(const float* gate, const float* value, float* outp
         output[index] = gate[index] * sigmoid;
     }
 }
+__global__ void swiglu_backward_kernel(const float* gate, const float* value, const float* grad_output,
+                                       float* grad_gate, float* grad_value, int total) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= total) return;
+    const float sigmoid = 1.0f / (1.0f + expf(-value[index]));
+    grad_gate[index] = grad_output[index] * sigmoid;
+    grad_value[index] = grad_output[index] * gate[index] * sigmoid * (1.0f - sigmoid);
+}
 __global__ void attention_kernel(const float* query, const float* key, const float* value,
                                  float* output, int batch, int sequence, int dimension, float scale) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
@@ -87,6 +95,90 @@ __global__ void attention_kernel(const float* query, const float* key, const flo
         result += (expf(score * scale - maximum) / denominator) * value[(b * sequence + j) * dimension + d];
     }
     output[index] = result;
+}
+__device__ float attention_probability(const float* query, const float* key, int batch_index,
+                                       int row, int column, int sequence, int dimension, float scale) {
+    float maximum = -CUDART_INF_F;
+    for (int j = 0; j <= row; ++j) {
+        float score = 0.0f;
+        for (int k = 0; k < dimension; ++k)
+            score += query[(batch_index * sequence + row) * dimension + k]
+                   * key[(batch_index * sequence + j) * dimension + k];
+        maximum = fmaxf(maximum, score * scale);
+    }
+    float denominator = 0.0f;
+    for (int j = 0; j <= row; ++j) {
+        float score = 0.0f;
+        for (int k = 0; k < dimension; ++k)
+            score += query[(batch_index * sequence + row) * dimension + k]
+                   * key[(batch_index * sequence + j) * dimension + k];
+        denominator += expf(score * scale - maximum);
+    }
+    float score = 0.0f;
+    for (int k = 0; k < dimension; ++k)
+        score += query[(batch_index * sequence + row) * dimension + k]
+               * key[(batch_index * sequence + column) * dimension + k];
+    return expf(score * scale - maximum) / denominator;
+}
+__device__ float attention_score_gradient(const float* query, const float* key, const float* value,
+                                          const float* grad_output, int batch_index, int row,
+                                          int column, int sequence, int dimension, float scale) {
+    float probability_gradient = 0.0f;
+    for (int d = 0; d < dimension; ++d)
+        probability_gradient += grad_output[(batch_index * sequence + row) * dimension + d]
+                              * value[(batch_index * sequence + column) * dimension + d];
+    float mean = 0.0f;
+    for (int j = 0; j <= row; ++j) {
+        float current = 0.0f;
+        for (int d = 0; d < dimension; ++d)
+            current += grad_output[(batch_index * sequence + row) * dimension + d]
+                     * value[(batch_index * sequence + j) * dimension + d];
+        mean += attention_probability(query, key, batch_index, row, j, sequence, dimension, scale) * current;
+    }
+    return attention_probability(query, key, batch_index, row, column, sequence, dimension, scale)
+         * (probability_gradient - mean);
+}
+__global__ void attention_grad_query_kernel(const float* query, const float* key, const float* value,
+                                            const float* grad_output, float* grad_query,
+                                            int batch, int sequence, int dimension, float scale) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= batch * sequence * dimension) return;
+    const int d = index % dimension;
+    const int row = (index / dimension) % sequence;
+    const int batch_index = index / (sequence * dimension);
+    float result = 0.0f;
+    for (int j = 0; j <= row; ++j)
+        result += attention_score_gradient(query, key, value, grad_output, batch_index, row, j, sequence, dimension, scale)
+                * key[(batch_index * sequence + j) * dimension + d] * scale;
+    grad_query[index] = result;
+}
+__global__ void attention_grad_key_kernel(const float* query, const float* key, const float* value,
+                                          const float* grad_output, float* grad_key,
+                                          int batch, int sequence, int dimension, float scale) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= batch * sequence * dimension) return;
+    const int d = index % dimension;
+    const int column = (index / dimension) % sequence;
+    const int batch_index = index / (sequence * dimension);
+    float result = 0.0f;
+    for (int row = column; row < sequence; ++row)
+        result += attention_score_gradient(query, key, value, grad_output, batch_index, row, column, sequence, dimension, scale)
+                * query[(batch_index * sequence + row) * dimension + d] * scale;
+    grad_key[index] = result;
+}
+__global__ void attention_grad_value_kernel(const float* query, const float* key, const float* value,
+                                            const float* grad_output, float* grad_value,
+                                            int batch, int sequence, int dimension, float scale) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= batch * sequence * dimension) return;
+    const int d = index % dimension;
+    const int column = (index / dimension) % sequence;
+    const int batch_index = index / (sequence * dimension);
+    float result = 0.0f;
+    for (int row = column; row < sequence; ++row)
+        result += attention_probability(query, key, batch_index, row, column, sequence, dimension, scale)
+                * grad_output[(batch_index * sequence + row) * dimension + d];
+    grad_value[index] = result;
 }
 }
 
@@ -229,10 +321,52 @@ CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& value, const Stream*
     swiglu_kernel<<<(static_cast<int>(gate.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(gate.data()), static_cast<const float*>(value.data()), static_cast<float*>(output.data()), static_cast<int>(gate.numel()));
     check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
 }
+void swiglu_backward(const CudaTensor& gate, const CudaTensor& value,
+                     const CudaTensor& grad_output, CudaTensor& grad_gate,
+                     CudaTensor& grad_value, const Stream* stream) {
+    if (gate.shape() != value.shape() || gate.shape() != grad_output.shape())
+        throw std::invalid_argument("nism cuda: SwiGLU backward shape mismatch");
+    grad_gate.resize(gate.shape());
+    grad_value.resize(value.shape());
+    swiglu_backward_kernel<<<(static_cast<int>(gate.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(gate.data()), static_cast<const float*>(value.data()),
+        static_cast<const float*>(grad_output.data()), static_cast<float*>(grad_gate.data()),
+        static_cast<float*>(grad_value.data()), static_cast<int>(gate.numel()));
+    check(cudaGetLastError()); if (stream) stream->synchronize();
+}
 CudaTensor causal_attention(const CudaTensor& query, const CudaTensor& key, const CudaTensor& value, float scale, const Stream* stream) {
     if (query.shape().size() != 3 || key.shape() != query.shape() || value.shape() != query.shape() || scale <= 0.0f) throw std::invalid_argument("nism cuda: attention shape mismatch");
     CudaTensor output(query.shape()); const auto& shape = query.shape();
     attention_kernel<<<(static_cast<int>(output.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(query.data()), static_cast<const float*>(key.data()), static_cast<const float*>(value.data()), static_cast<float*>(output.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]), scale);
     check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+}
+void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
+                               const CudaTensor& value, const CudaTensor& grad_output,
+                               CudaTensor& grad_query, CudaTensor& grad_key,
+                               CudaTensor& grad_value, float scale, const Stream* stream) {
+    if (query.shape().size() != 3 || key.shape() != query.shape() || value.shape() != query.shape() ||
+        grad_output.shape() != query.shape() || scale <= 0.0f)
+        throw std::invalid_argument("nism cuda: attention backward shape mismatch");
+    grad_query.resize(query.shape());
+    grad_key.resize(key.shape());
+    grad_value.resize(value.shape());
+    const auto& shape = query.shape();
+    const int total = static_cast<int>(query.numel());
+    attention_grad_query_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
+        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_query.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
+        static_cast<int>(shape[2]), scale);
+    attention_grad_key_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
+        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_key.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
+        static_cast<int>(shape[2]), scale);
+    attention_grad_value_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
+        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_value.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
+        static_cast<int>(shape[2]), scale);
+    check(cudaGetLastError()); if (stream) stream->synchronize();
 }
 } // namespace nism::cuda_runtime

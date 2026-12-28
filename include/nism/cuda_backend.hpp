@@ -39,6 +39,15 @@ void batched_rms_norm_backward(
     const float* input, const float* grad_output, float* grad_input,
     int batch, int rows, int cols, float epsilon, void* stream = nullptr);
 
+void swiglu_backward(
+    const float* gate, const float* value, const float* grad_output,
+    float* grad_gate, float* grad_value, int elements, void* stream = nullptr);
+
+void causal_attention_backward(
+    const float* query, const float* key, const float* value, const float* grad_output,
+    float* grad_query, float* grad_key, float* grad_value,
+    int batch, int sequence, int dimension, float scale, void* stream = nullptr);
+
 // AdamW update with bias correction. m and v are persistent device buffers.
 void adamw_update(
     float* parameters, const float* gradients, float* first_moment, float* second_moment,

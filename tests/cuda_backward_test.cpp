@@ -61,6 +61,43 @@ int main() {
     for (std::size_t index = 0; index < expected_norm.size(); ++index)
         assert(std::abs(norm_result[index] - expected_norm[index]) < 1e-5f);
 
+    CudaTensor swiglu_gate({1, 1, 2}, {1.0f, 2.0f});
+    CudaTensor swiglu_value({1, 1, 2}, {0.0f, 1.0f});
+    CudaTensor swiglu_gradient({1, 1, 2}, {3.0f, 4.0f});
+    CudaTensor swiglu_gate_gradient;
+    CudaTensor swiglu_value_gradient;
+    nism::cuda_runtime::swiglu_backward(swiglu_gate, swiglu_value, swiglu_gradient,
+                                         swiglu_gate_gradient, swiglu_value_gradient);
+    const auto gate_result = swiglu_gate_gradient.download();
+    const auto value_result = swiglu_value_gradient.download();
+    const float sigmoid_one = 0.5f;
+    const float sigmoid_two = 1.0f / (1.0f + std::exp(-1.0f));
+    assert(std::abs(gate_result[0] - 3.0f * sigmoid_one) < 1e-5f);
+    assert(std::abs(gate_result[1] - 4.0f * sigmoid_two) < 1e-5f);
+    assert(std::abs(value_result[0] - 3.0f * sigmoid_one * (1.0f - sigmoid_one)) < 1e-5f);
+    assert(std::abs(value_result[1] - 4.0f * 2.0f * sigmoid_two * (1.0f - sigmoid_two)) < 1e-5f);
+
+    CudaTensor query({1, 2, 1}, {1.0f, 2.0f});
+    CudaTensor key({1, 2, 1}, {3.0f, 4.0f});
+    CudaTensor value({1, 2, 1}, {5.0f, 6.0f});
+    CudaTensor attention_gradient({1, 2, 1}, {1.0f, 2.0f});
+    CudaTensor query_gradient;
+    CudaTensor key_gradient;
+    CudaTensor value_gradient;
+    nism::cuda_runtime::causal_attention_backward(query, key, value, attention_gradient,
+                                                   query_gradient, key_gradient, value_gradient, 1.0f);
+    const auto query_result = query_gradient.download();
+    const auto key_result = key_gradient.download();
+    const auto value_attention_result = value_gradient.download();
+    const float probability = 1.0f / (1.0f + std::exp(2.0f));
+    const float score_gradient = probability * (1.0f - probability) * 2.0f;
+    assert(std::abs(query_result[0]) < 1e-5f);
+    assert(std::abs(query_result[1] - score_gradient * 2.0f) < 1e-5f);
+    assert(std::abs(key_result[0] + score_gradient * 2.0f) < 1e-5f);
+    assert(std::abs(key_result[1] - score_gradient * 2.0f) < 1e-5f);
+    assert(std::abs(value_attention_result[0] - (1.0f + 2.0f * probability)) < 1e-5f);
+    assert(std::abs(value_attention_result[1] - 2.0f * (1.0f - probability)) < 1e-5f);
+
     CudaTensor parameter({2}, {1.0f, -2.0f});
     CudaTensor gradient({2}, {0.5f, -1.0f});
     nism::cuda_runtime::CudaAdamW optimizer({&parameter}, 1e-2f, 0.9f, 0.999f, 1e-8f, 0.01f);

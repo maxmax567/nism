@@ -83,9 +83,17 @@ CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
 
 CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& value,
                   const Stream* stream = nullptr);
+void swiglu_backward(const CudaTensor& gate, const CudaTensor& value,
+                     const CudaTensor& grad_output, CudaTensor& grad_gate,
+                     CudaTensor& grad_value, const Stream* stream = nullptr);
 
 CudaTensor causal_attention(const CudaTensor& query, const CudaTensor& key,
                             const CudaTensor& value, float scale,
                             const Stream* stream = nullptr);
+void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
+                               const CudaTensor& value, const CudaTensor& grad_output,
+                               CudaTensor& grad_query, CudaTensor& grad_key,
+                               CudaTensor& grad_value, float scale,
+                               const Stream* stream = nullptr);
 
 } // namespace nism::cuda_runtime

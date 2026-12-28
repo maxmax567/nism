@@ -158,16 +158,16 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/adamw.cu -o $(BUILD)/adamw.o
 
-cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIMIZER_OBJ) | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_forward_test.cpp \
 		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
 		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
+		$(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) \
 		$(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-forward-test
 		$(BUILD)/cuda-forward-test
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/cuda_optimizer.cpp -o $(BUILD)/cuda_optimizer.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_backward_test.cpp \
-		$(BUILD)/batched_matmul.o $(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o \
-		$(BUILD)/adamw.o $(BUILD)/cuda_optimizer.o -o $(BUILD)/cuda-backward-test
+		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o \
+		$(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-backward-test
 	$(BUILD)/cuda-backward-test
 
 riscv: | $(BUILD)

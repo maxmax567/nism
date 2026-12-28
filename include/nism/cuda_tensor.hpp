@@ -46,6 +46,8 @@ public:
                   CudaTensor& grad_bias, const Stream* stream = nullptr) const;
     [[nodiscard]] const CudaTensor& weight() const noexcept { return weight_; }
     [[nodiscard]] const CudaTensor& bias() const noexcept { return bias_; }
+    [[nodiscard]] CudaTensor& mutable_weight() noexcept { return weight_; }
+    [[nodiscard]] CudaTensor& mutable_bias() noexcept { return bias_; }
 
 private:
     CudaTensor weight_;

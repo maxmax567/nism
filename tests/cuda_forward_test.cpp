@@ -28,5 +28,13 @@ int main() {
     std::cout << "cuda-forward-test: max_abs_error=" << max_error << "\n";
     assert(std::isfinite(max_error));
     assert(max_error < 5e-2f);
+
+    const float first_loss = cuda_model.train_step(tokens, tokens);
+    float last_loss = first_loss;
+    for (int step = 0; step < 7; ++step) last_loss = cuda_model.train_step(tokens, tokens);
+    std::cout << "cuda-forward-test: train_loss_first=" << first_loss
+              << " train_loss_last=" << last_loss << "\n";
+    assert(std::isfinite(first_loss) && std::isfinite(last_loss));
+    assert(last_loss < first_loss);
     return 0;
 }

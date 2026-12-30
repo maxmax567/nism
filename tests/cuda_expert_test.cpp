@@ -1,4 +1,5 @@
 #include "nism/cuda_experts.hpp"
+#include "nism/cuda_hierarchical_model.hpp"
 #include "nism/hierarchical_model.hpp"
 #include "nism/language_model.hpp"
 
@@ -52,5 +53,17 @@ int main() {
             std::abs(cpu_nested_output.data()[index] - gpu_nested_output.data()[index]));
     std::cout << "cuda-expert-test: nested_max_abs_error=" << nested_error << "\n";
     assert(nested_error < 5e-2f);
+
+    const nism::Tensor hierarchical_tokens({1, 3}, {0.0f, 1.0f, 2.0f});
+    const auto cpu_hierarchical_logits = hierarchical.forward_batched(hierarchical_tokens);
+    nism::cuda_runtime::CudaHierarchicalLanguageModel cuda_hierarchical(hierarchical);
+    const auto gpu_hierarchical_logits = cuda_hierarchical.forward(hierarchical_tokens);
+    assert(cpu_hierarchical_logits.numel() == gpu_hierarchical_logits.numel());
+    float hierarchical_error = 0.0f;
+    for (std::size_t index = 0; index < cpu_hierarchical_logits.numel(); ++index)
+        hierarchical_error = std::max(hierarchical_error,
+            std::abs(cpu_hierarchical_logits.data()[index] - gpu_hierarchical_logits.data()[index]));
+    std::cout << "cuda-expert-test: hierarchical_max_abs_error=" << hierarchical_error << "\n";
+    assert(hierarchical_error < 5e-2f);
     return 0;
 }

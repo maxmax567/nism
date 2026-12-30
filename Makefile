@@ -17,6 +17,7 @@ HIERARCHICAL_MODEL_OBJ := $(BUILD)/hierarchical_model.o
 CUDA_DISPATCHER_OBJ := $(BUILD)/cuda_dispatcher.o
 CUDA_OPTIMIZER_OBJ := $(BUILD)/cuda_optimizer.o
 CUDA_EXPERTS_OBJ := $(BUILD)/cuda_experts.o
+CUDA_HIERARCHICAL_OBJ := $(BUILD)/cuda_hierarchical_model.o
 STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
@@ -55,6 +56,9 @@ $(CUDA_OPTIMIZER_OBJ): src/cuda_optimizer.cpp include/nism/cuda_optimizer.hpp in
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(CUDA_EXPERTS_OBJ): src/cuda_experts.cpp include/nism/cuda_experts.hpp include/nism/cuda_tensor.hpp include/nism/experts.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(CUDA_HIERARCHICAL_OBJ): src/cuda_hierarchical_model.cpp include/nism/cuda_hierarchical_model.hpp include/nism/cuda_experts.hpp include/nism/hierarchical_model.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUILD)
@@ -162,7 +166,7 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/adamw.cu -o $(BUILD)/adamw.o
 
-cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIMIZER_OBJ) $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) | $(BUILD)
+cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIMIZER_OBJ) $(CUDA_EXPERTS_OBJ) $(CUDA_HIERARCHICAL_OBJ) $(EXPERTS_OBJ) | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_forward_test.cpp \
 		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
 		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
@@ -175,7 +179,8 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) 
 	$(BUILD)/cuda-backward-test
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_expert_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o \
-		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
+		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(CUDA_HIERARCHICAL_OBJ) \
+		$(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
 		$(HIERARCHICAL_MODEL_OBJ) \
 		$(TRAINING_OBJ) $(TENSOR_OBJ) \
 		-o $(BUILD)/cuda-expert-test

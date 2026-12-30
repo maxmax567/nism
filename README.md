@@ -145,13 +145,6 @@ apps/          applications, including Nism Studio
 
 Nism Studio is the planned notebook-style desktop application for Nism. The initial core supports Markdown, Python, C++ and terminal cells. The graphical frontend is being developed with Dear ImGui.
 
-![Nism application icon](assets/nism-app-icon.png)
-
-Vector assets:
-
-- [Application icon SVG](assets/nism-app-icon.svg)
-- [User avatar SVG](assets/nism-user-avatar.svg)
-
 The optional Dear ImGui layer is in `apps/nism-studio`. The core builds without the graphical dependency. Initialize the dependency and compile its objects with:
 
 ```bash

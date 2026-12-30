@@ -175,7 +175,8 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIM
 	$(BUILD)/cuda-backward-test
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_expert_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o \
-		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) \
+		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
+		$(TRAINING_OBJ) $(TENSOR_OBJ) \
 		-o $(BUILD)/cuda-expert-test
 	$(BUILD)/cuda-expert-test
 

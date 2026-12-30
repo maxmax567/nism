@@ -47,6 +47,14 @@ __global__ void add_kernel(const float* lhs, const float* rhs, float* output, in
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < total) output[index] = lhs[index] + rhs[index];
 }
+__global__ void select_expert_rows_kernel(const float* expert_output, const float* routes,
+                                          float* output, int tokens, int dimension,
+                                          int expert_index) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= tokens * dimension) return;
+    const int token = index / dimension;
+    output[index] = static_cast<int>(routes[token]) == expert_index ? expert_output[index] : 0.0f;
+}
 __global__ void swiglu_kernel(const float* gate, const float* value, float* output, int total) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < total) {
@@ -339,6 +347,23 @@ CudaTensor batched_softmax_rows(const CudaTensor& input, const Stream* stream) {
         static_cast<const float*>(input.data()), static_cast<float*>(output.data()),
         static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]),
         stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
+    return output;
+}
+CudaTensor select_expert_rows(const CudaTensor& expert_output, const CudaTensor& routes,
+                              std::size_t expert_index, const Stream* stream) {
+    if (expert_output.shape().size() != 3 || routes.shape().size() != 2 ||
+        expert_output.shape()[0] != routes.shape()[0] ||
+        expert_output.shape()[1] != routes.shape()[1])
+        throw std::invalid_argument("nism cuda: expert route shape mismatch");
+    const auto& shape = expert_output.shape();
+    CudaTensor output(shape);
+    const int tokens = static_cast<int>(shape[0] * shape[1]);
+    const int dimension = static_cast<int>(shape[2]);
+    select_expert_rows_kernel<<<(tokens * dimension + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(expert_output.data()), static_cast<const float*>(routes.data()),
+        static_cast<float*>(output.data()), tokens, dimension, static_cast<int>(expert_index));
+    check(cudaGetLastError());
     if (stream) stream->synchronize();
     return output;
 }

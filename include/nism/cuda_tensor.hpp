@@ -83,6 +83,11 @@ CudaTensor batched_add_bias(const CudaTensor& input, const CudaTensor& bias,
 CudaTensor batched_softmax_rows(const CudaTensor& input,
                                 const Stream* stream = nullptr);
 
+CudaTensor select_expert_rows(const CudaTensor& expert_output,
+                              const CudaTensor& routes,
+                              std::size_t expert_index,
+                              const Stream* stream = nullptr);
+
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
                const Stream* stream = nullptr);
 

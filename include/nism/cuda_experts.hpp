@@ -1,0 +1,49 @@
+#pragma once
+
+#include "nism/cuda_tensor.hpp"
+#include "nism/experts.hpp"
+
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+namespace nism::cuda_runtime {
+
+class CudaSwiGLUExpert {
+public:
+    CudaSwiGLUExpert(const Tensor& gate_weight, const Tensor& gate_bias,
+                     const Tensor& value_weight, const Tensor& value_bias,
+                     const Tensor& output_weight, const Tensor& output_bias,
+                     const Stream* stream = nullptr);
+
+    [[nodiscard]] CudaTensor forward(const CudaTensor& input,
+                                     const Stream* stream = nullptr) const;
+
+private:
+    CudaLinear gate_;
+    CudaLinear value_;
+    CudaLinear output_;
+};
+
+class CudaExpertCellBank {
+public:
+    explicit CudaExpertCellBank(const ExpertCellBank& bank,
+                                const Stream* stream = nullptr);
+    CudaExpertCellBank(const CudaExpertCellBank&) = delete;
+    CudaExpertCellBank& operator=(const CudaExpertCellBank&) = delete;
+
+    // The first implementation intentionally supports the bank's Top1 path.
+    [[nodiscard]] CudaTensor forward(const CudaTensor& input,
+                                     const Stream* stream = nullptr);
+    [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept {
+        return last_routes_;
+    }
+    [[nodiscard]] std::size_t size() const noexcept { return experts_.size(); }
+
+private:
+    std::unique_ptr<CudaLinear> router_;
+    std::vector<std::unique_ptr<CudaSwiGLUExpert>> experts_;
+    std::vector<std::size_t> last_routes_;
+};
+
+} // namespace nism::cuda_runtime

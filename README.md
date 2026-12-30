@@ -26,6 +26,8 @@ The normal CUDA language model training path is implemented and is being validat
 | CUDA tensor operations | Complete | Matmul, embedding, RMSNorm, SwiGLU and attention |
 | CUDA backward primitives | Complete | Includes analytical tests |
 | CUDA cross-entropy | Complete | Stable softmax/log-loss and logits gradient |
+| CUDA router softmax | Implemented | Row-wise softmax primitive for expert routing |
+| CUDA flat Expert Cell bank | Implemented | Top1 router, SwiGLU experts and GPU token recomposition |
 | CUDA `AdamW` | Complete | Moments and parameter updates stay on device |
 | CUDA `LanguageModel` forward | Validated | CPU/CUDA max error previously measured at `2.23517e-08` |
 | CUDA `LanguageModel::train_step()` | Implemented | Full Transformer forward/backward and AdamW update |

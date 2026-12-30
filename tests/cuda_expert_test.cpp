@@ -1,0 +1,38 @@
+#include "nism/cuda_experts.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <vector>
+
+int main() {
+    if (!nism::cuda_runtime::available()) {
+        std::cout << "cuda-expert-test: CUDA unavailable, skipped\n";
+        return 0;
+    }
+
+    std::vector<std::shared_ptr<nism::Module>> experts;
+    experts.push_back(std::make_shared<nism::SwiGLU>(4, 8));
+    experts.push_back(std::make_shared<nism::SwiGLU>(4, 8));
+    nism::ExpertCellBank cpu_bank(4, std::move(experts));
+    cpu_bank.set_routing_mode(nism::RoutingMode::Top1);
+    const std::vector<float> input_values = {
+        0.1f, 0.2f, 0.3f, 0.4f,
+        0.4f, 0.3f, 0.2f, 0.1f,
+        -0.2f, 0.1f, -0.3f, 0.5f};
+    const nism::Tensor cpu_input({3, 4}, input_values);
+    const auto cpu_output = cpu_bank.forward(cpu_input);
+    nism::cuda_runtime::CudaExpertCellBank cuda_bank(cpu_bank);
+    const auto gpu_output = cuda_bank.forward(
+        nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values)).to_cpu();
+    assert(cpu_output.numel() == gpu_output.numel());
+    assert(cpu_bank.last_routes() == cuda_bank.last_routes());
+    float max_error = 0.0f;
+    for (std::size_t index = 0; index < cpu_output.numel(); ++index)
+        max_error = std::max(max_error, std::abs(cpu_output.data()[index] - gpu_output.data()[index]));
+    std::cout << "cuda-expert-test: max_abs_error=" << max_error << "\n";
+    assert(max_error < 5e-2f);
+    return 0;
+}

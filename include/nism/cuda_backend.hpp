@@ -39,6 +39,10 @@ void batched_rms_norm_backward(
     const float* input, const float* grad_output, float* grad_input,
     int batch, int rows, int cols, float epsilon, void* stream = nullptr);
 
+void batched_bias_backward(
+    const float* grad_output, float* grad_bias,
+    int batch, int rows, int dimension, void* stream = nullptr);
+
 void swiglu_backward(
     const float* gate, const float* value, const float* grad_output,
     float* grad_gate, float* grad_value, int elements, void* stream = nullptr);

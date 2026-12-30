@@ -249,14 +249,14 @@ void CudaLinear::backward(const CudaTensor& input, const CudaTensor& grad_output
         throw std::invalid_argument("nism cuda: linear backward shape mismatch");
     batched_matmul_backward(input, weight_, grad_output, grad_input, grad_weight, stream);
     grad_bias.resize(bias_.shape());
-    const auto host_grad = grad_output.download(stream);
-    std::vector<float> bias_gradient(bias_.numel(), 0.0f);
-    const auto rows = grad_output.shape()[0] * grad_output.shape()[1];
+    const auto batch = grad_output.shape()[0];
+    const auto sequence = grad_output.shape()[1];
     const auto dimension = grad_output.shape()[2];
-    for (std::size_t row = 0; row < rows; ++row)
-        for (std::size_t column = 0; column < dimension; ++column)
-            bias_gradient[column] += host_grad[row * dimension + column];
-    grad_bias.upload(bias_gradient, stream);
+    cuda_backend::batched_bias_backward(
+        static_cast<const float*>(grad_output.data()), static_cast<float*>(grad_bias.data()),
+        static_cast<int>(batch), static_cast<int>(sequence), static_cast<int>(dimension),
+        stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
 }
 
 CudaTensor batched_matmul(const CudaTensor& input, const CudaTensor& weights, std::size_t batch, std::size_t rows, std::size_t inner, std::size_t cols, const Stream* stream) {

@@ -30,6 +30,19 @@ int main() {
     // dW[0,0] = sum(A[...,0] * dC[...,0]).
     assert(std::abs(weight_gradient[0] - 26.0f) < 1e-5f);
 
+    nism::Tensor linear_weight({2, 2}, {1, 2, 3, 4});
+    nism::Tensor linear_bias({2}, {0, 0});
+    nism::cuda_runtime::CudaLinear linear(linear_weight, linear_bias);
+    CudaTensor linear_input({2, 3, 2}, {1, 2, 3, 4, 5, 6, 2, 1, 0, -1, 4, 2});
+    CudaTensor linear_grad_input;
+    CudaTensor linear_grad_weight;
+    CudaTensor linear_grad_bias;
+    linear.backward(linear_input, grad_output, linear_grad_input,
+                    linear_grad_weight, linear_grad_bias);
+    const auto bias_result = linear_grad_bias.download();
+    assert(std::abs(bias_result[0] - 10.0f) < 1e-5f);
+    assert(std::abs(bias_result[1] - 10.0f) < 1e-5f);
+
     CudaTensor token_ids({1, 3}, {0, 1, 0});
     CudaTensor embedding_gradient({1, 3, 2}, {1, 2, 3, 4, 5, 6});
     CudaTensor embedding_weights_gradient;

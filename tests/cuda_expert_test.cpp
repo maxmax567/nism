@@ -1,4 +1,5 @@
 #include "nism/cuda_experts.hpp"
+#include "nism/language_model.hpp"
 
 #include <algorithm>
 #include <cassert>

@@ -1,4 +1,5 @@
 #include "nism/cuda_experts.hpp"
+#include "nism/hierarchical_model.hpp"
 #include "nism/language_model.hpp"
 
 #include <algorithm>
@@ -35,5 +36,21 @@ int main() {
         max_error = std::max(max_error, std::abs(cpu_output.data()[index] - gpu_output.data()[index]));
     std::cout << "cuda-expert-test: max_abs_error=" << max_error << "\n";
     assert(max_error < 5e-2f);
+
+    nism::HierarchicalLanguageModel hierarchical(4, 4, 8, 1, 8);
+    hierarchical.main_bank().set_routing_mode(nism::RoutingMode::Top1);
+    hierarchical.language_bank().set_routing_mode(nism::RoutingMode::Top1);
+    const auto cpu_nested_output = hierarchical.main_bank().forward(cpu_input);
+    nism::cuda_runtime::CudaNestedExpertBank cuda_nested(hierarchical.main_bank());
+    const auto gpu_nested_output = cuda_nested.forward(
+        nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values)).to_cpu();
+    assert(cpu_nested_output.numel() == gpu_nested_output.numel());
+    assert(hierarchical.main_bank().last_routes() == cuda_nested.last_routes());
+    float nested_error = 0.0f;
+    for (std::size_t index = 0; index < cpu_nested_output.numel(); ++index)
+        nested_error = std::max(nested_error,
+            std::abs(cpu_nested_output.data()[index] - gpu_nested_output.data()[index]));
+    std::cout << "cuda-expert-test: nested_max_abs_error=" << nested_error << "\n";
+    assert(nested_error < 5e-2f);
     return 0;
 }

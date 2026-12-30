@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace nism::cuda_runtime {
@@ -29,6 +30,9 @@ class CudaExpertCellBank {
 public:
     explicit CudaExpertCellBank(const ExpertCellBank& bank,
                                 const Stream* stream = nullptr);
+    CudaExpertCellBank(const std::vector<NamedParameter>& parameters,
+                       const std::string& prefix, std::size_t expert_count,
+                       const Stream* stream = nullptr);
     CudaExpertCellBank(const CudaExpertCellBank&) = delete;
     CudaExpertCellBank& operator=(const CudaExpertCellBank&) = delete;
 
@@ -43,6 +47,26 @@ public:
 private:
     std::unique_ptr<CudaLinear> router_;
     std::vector<std::unique_ptr<CudaSwiGLUExpert>> experts_;
+    std::vector<std::size_t> last_routes_;
+};
+
+class CudaNestedExpertBank {
+public:
+    explicit CudaNestedExpertBank(const ExpertCellBank& main_bank,
+                                  const Stream* stream = nullptr);
+    CudaNestedExpertBank(const CudaNestedExpertBank&) = delete;
+    CudaNestedExpertBank& operator=(const CudaNestedExpertBank&) = delete;
+
+    [[nodiscard]] CudaTensor forward(const CudaTensor& input,
+                                     const Stream* stream = nullptr);
+    [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept {
+        return last_routes_;
+    }
+
+private:
+    std::unique_ptr<CudaLinear> router_;
+    CudaExpertCellBank language_bank_;
+    std::unique_ptr<CudaSwiGLUExpert> math_expert_;
     std::vector<std::size_t> last_routes_;
 };
 

@@ -162,7 +162,7 @@ cuda: | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/language_model.cu -o $(BUILD)/cuda_language_model.o
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude -c kernels/cuda/adamw.cu -o $(BUILD)/adamw.o
 
-cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIMIZER_OBJ) $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) | $(BUILD)
+cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIMIZER_OBJ) $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) | $(BUILD)
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_forward_test.cpp \
 		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
 		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
@@ -176,6 +176,7 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_OPTIM
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_expert_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o \
 		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
+		$(HIERARCHICAL_MODEL_OBJ) \
 		$(TRAINING_OBJ) $(TENSOR_OBJ) \
 		-o $(BUILD)/cuda-expert-test
 	$(BUILD)/cuda-expert-test

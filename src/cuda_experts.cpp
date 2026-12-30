@@ -13,6 +13,28 @@ const Tensor& parameter(const std::vector<NamedParameter>& parameters, const std
     }
     throw std::invalid_argument("nism cuda: missing expert parameter " + name);
 }
+
+std::vector<std::size_t> top1_routes(const CudaTensor& probabilities,
+                                     std::size_t expert_count,
+                                     const Stream* stream) {
+    const auto shape = probabilities.shape();
+    const auto host = probabilities.download(stream);
+    const std::size_t tokens = shape[0] * shape[1];
+    std::vector<std::size_t> routes(tokens, 0);
+    for (std::size_t token = 0; token < tokens; ++token) {
+        const auto begin = host.begin() + static_cast<std::ptrdiff_t>(token * expert_count);
+        const auto end = begin + static_cast<std::ptrdiff_t>(expert_count);
+        routes[token] = static_cast<std::size_t>(std::distance(begin, std::max_element(begin, end)));
+    }
+    return routes;
+}
+
+CudaTensor route_tensor(const std::vector<std::size_t>& routes,
+                        const std::vector<std::size_t>& shape,
+                        const Stream* stream) {
+    std::vector<float> values(routes.begin(), routes.end());
+    return CudaTensor({shape[0], shape[1]}, values, stream);
+}
 }
 
 CudaSwiGLUExpert::CudaSwiGLUExpert(const Tensor& gate_weight, const Tensor& gate_bias,
@@ -30,48 +52,74 @@ CudaTensor CudaSwiGLUExpert::forward(const CudaTensor& input, const Stream* stre
     return output_.forward(activated, stream);
 }
 
-CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream) {
+CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream)
+    : CudaExpertCellBank(bank.named_parameters(), "", bank.size(), stream) {
     if (bank.routing_mode() != RoutingMode::Top1)
         throw std::invalid_argument("nism cuda: CudaExpertCellBank initially supports Top1 routing only");
-    const auto parameters = bank.named_parameters();
+}
+
+CudaExpertCellBank::CudaExpertCellBank(const std::vector<NamedParameter>& parameters,
+                                       const std::string& prefix,
+                                       std::size_t expert_count,
+                                       const Stream* stream) {
     router_ = std::make_unique<CudaLinear>(
-        parameter(parameters, "router.projection.weight"),
-        parameter(parameters, "router.projection.bias"), stream);
-    experts_.reserve(bank.size());
-    for (std::size_t index = 0; index < bank.size(); ++index) {
-        const auto prefix = "experts." + std::to_string(index) + ".";
+        parameter(parameters, prefix + "router.projection.weight"),
+        parameter(parameters, prefix + "router.projection.bias"), stream);
+    experts_.reserve(expert_count);
+    for (std::size_t index = 0; index < expert_count; ++index) {
+        const auto expert_prefix = prefix + "experts." + std::to_string(index) + ".";
         experts_.push_back(std::make_unique<CudaSwiGLUExpert>(
-            parameter(parameters, prefix + "gate.weight"),
-            parameter(parameters, prefix + "gate.bias"),
-            parameter(parameters, prefix + "value.weight"),
-            parameter(parameters, prefix + "value.bias"),
-            parameter(parameters, prefix + "output.weight"),
-            parameter(parameters, prefix + "output.bias"), stream));
+            parameter(parameters, expert_prefix + "gate.weight"),
+            parameter(parameters, expert_prefix + "gate.bias"),
+            parameter(parameters, expert_prefix + "value.weight"),
+            parameter(parameters, expert_prefix + "value.bias"),
+            parameter(parameters, expert_prefix + "output.weight"),
+            parameter(parameters, expert_prefix + "output.bias"), stream));
     }
 }
 
 CudaTensor CudaExpertCellBank::forward(const CudaTensor& input, const Stream* stream) {
     if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: expert bank expects [B,T,D]");
     const auto& shape = input.shape();
-    auto logits = router_->forward(input, stream);
-    auto probabilities = batched_softmax_rows(logits, stream);
-    const auto host_probabilities = probabilities.download(stream);
-    const std::size_t tokens = shape[0] * shape[1];
-    const std::size_t experts = experts_.size();
-    last_routes_.assign(tokens, 0);
-    for (std::size_t token = 0; token < tokens; ++token) {
-        const auto begin = host_probabilities.begin() + static_cast<std::ptrdiff_t>(token * experts);
-        const auto end = begin + static_cast<std::ptrdiff_t>(experts);
-        last_routes_[token] = static_cast<std::size_t>(std::distance(begin, std::max_element(begin, end)));
-    }
-    std::vector<float> route_values(last_routes_.begin(), last_routes_.end());
-    CudaTensor routes({shape[0], shape[1]}, route_values, stream);
+    const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
+    last_routes_ = top1_routes(probabilities, experts_.size(), stream);
+    const auto routes = route_tensor(last_routes_, shape, stream);
     CudaTensor mixed({shape}, std::vector<float>(input.numel(), 0.0f), stream);
-    for (std::size_t expert = 0; expert < experts; ++expert) {
+    for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
         auto expert_output = experts_[expert]->forward(input, stream);
-        auto selected = select_expert_rows(expert_output, routes, expert, stream);
-        mixed = add(mixed, selected, stream);
+        mixed = add(mixed, select_expert_rows(expert_output, routes, expert, stream), stream);
     }
+    return mixed;
+}
+
+CudaNestedExpertBank::CudaNestedExpertBank(const ExpertCellBank& main_bank,
+                                           const Stream* stream)
+    : language_bank_(main_bank.named_parameters(), "experts.0.", 2, stream) {
+    if (main_bank.routing_mode() != RoutingMode::Top1 || main_bank.size() != 2)
+        throw std::invalid_argument("nism cuda: nested bank expects a two-expert Top1 main bank");
+    const auto parameters = main_bank.named_parameters();
+    router_ = std::make_unique<CudaLinear>(
+        parameter(parameters, "router.projection.weight"),
+        parameter(parameters, "router.projection.bias"), stream);
+    math_expert_ = std::make_unique<CudaSwiGLUExpert>(
+        parameter(parameters, "experts.1.gate.weight"),
+        parameter(parameters, "experts.1.gate.bias"),
+        parameter(parameters, "experts.1.value.weight"),
+        parameter(parameters, "experts.1.value.bias"),
+        parameter(parameters, "experts.1.output.weight"),
+        parameter(parameters, "experts.1.output.bias"), stream);
+}
+
+CudaTensor CudaNestedExpertBank::forward(const CudaTensor& input, const Stream* stream) {
+    if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: nested bank expects [B,T,D]");
+    const auto& shape = input.shape();
+    const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
+    last_routes_ = top1_routes(probabilities, 2, stream);
+    const auto routes = route_tensor(last_routes_, shape, stream);
+    auto language_output = language_bank_.forward(input, stream);
+    auto math_output = math_expert_->forward(input, stream);
+    auto mixed = select_expert_rows(language_output, routes, 0, stream);
+    mixed = add(mixed, select_expert_rows(math_output, routes, 1, stream), stream);
     return mixed;
 }
 

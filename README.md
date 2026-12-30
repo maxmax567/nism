@@ -10,6 +10,9 @@ The normal CUDA language model training path is implemented and is being validat
 
 | Area | Status | Notes |
 |---|---|---|
+| x86-64 CPU backend | Current target | Primary development and validation platform |
+| ARM64 CPU backend | Planned | Future portable implementation |
+| RISC-V CPU backend | Experimental | Scalar path exists; RVV detection is optional |
 | C++20 CPU tensor and autograd | Complete | Portable reference implementation |
 | Composite modules and `Sequential` | Complete | Includes parameter traversal and freezing |
 | CPU `AdamW` | Complete | Used by the reference trainer |
@@ -31,6 +34,9 @@ The normal CUDA language model training path is implemented and is being validat
 | CUDA hierarchical forward | Next | Routing and nested Expert Cells |
 | CUDA hierarchical backward | Pending | Requires routing-aware activation and gradient caches |
 | CUDA RAM/VRAM expert dispatcher | Pending | Physical expert movement, LRU cache and prefetch |
+| AMD GPU backend | Planned | Future GPU backend after CUDA stabilization |
+| Intel GPU backend | Future | Planned after the AMD backend and common GPU abstractions |
+| Apple GPU backend | Future | Planned for a later Metal-based implementation |
 | ~100M-parameter hierarchical training | Pending | Must follow successful tiny-model validation |
 | Python API | Planned | Nanobind is the intended future binding layer |
 
@@ -87,8 +93,11 @@ The next development sequence is:
 ## Design decisions
 
 - Core language: C++20.
+- Primary CPU target: x86-64.
+- Future CPU targets: ARM64 and RISC-V; RISC-V currently remains experimental.
 - Reference backend: portable CPU.
-- First GPU backend: CUDA, compiled separately from the CPU core.
+- First GPU backend: CUDA/NVIDIA, compiled separately from the CPU core.
+- Future GPU backends: AMD first, followed by Intel GPU and Apple GPU support.
 - Target GPU architecture: `sm_86` for the RTX 3060 validation system.
 - Complete model format: `.nism`.
 - Interchangeable experts and Expert Cells: `.nixprt`.

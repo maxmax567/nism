@@ -10,6 +10,22 @@
 
 namespace nism::cuda_runtime {
 
+struct CudaLinearGradients {
+    CudaTensor weight;
+    CudaTensor bias;
+};
+
+struct CudaSwiGLUExpertGradients {
+    CudaLinearGradients gate;
+    CudaLinearGradients value;
+    CudaLinearGradients output;
+};
+
+struct CudaExpertCellBankGradients {
+    CudaLinearGradients router;
+    std::vector<CudaSwiGLUExpertGradients> experts;
+};
+
 class CudaSwiGLUExpert {
 public:
     CudaSwiGLUExpert(const Tensor& gate_weight, const Tensor& gate_bias,
@@ -19,6 +35,9 @@ public:
 
     [[nodiscard]] CudaTensor forward(const CudaTensor& input,
                                      const Stream* stream = nullptr) const;
+    void backward(const CudaTensor& input, const CudaTensor& grad_output,
+                  CudaTensor& grad_input, CudaSwiGLUExpertGradients& gradients,
+                  const Stream* stream = nullptr) const;
 
 private:
     CudaLinear gate_;
@@ -39,6 +58,9 @@ public:
     // The first implementation intentionally supports the bank's Top1 path.
     [[nodiscard]] CudaTensor forward(const CudaTensor& input,
                                      const Stream* stream = nullptr);
+    void backward(const CudaTensor& input, const CudaTensor& grad_output,
+                  CudaTensor& grad_input, CudaExpertCellBankGradients& gradients,
+                  const Stream* stream = nullptr) const;
     [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept {
         return last_routes_;
     }

@@ -14,6 +14,17 @@ const Tensor& parameter(const std::vector<NamedParameter>& parameters, const std
     throw std::invalid_argument("nism cuda: missing expert parameter " + name);
 }
 
+CudaTensor zeros_like(const std::vector<std::size_t>& shape, const Stream* stream) {
+    return CudaTensor(shape, std::vector<float>(
+        [&]() { std::size_t count = 1; for (const auto dimension : shape) count *= dimension; return count; }(), 0.0f), stream);
+}
+
+void initialize_linear_gradients(const CudaLinear& linear, CudaLinearGradients& gradients,
+                                 const Stream* stream) {
+    gradients.weight = zeros_like(linear.weight().shape(), stream);
+    gradients.bias = zeros_like(linear.bias().shape(), stream);
+}
+
 std::vector<std::size_t> top1_routes(const CudaTensor& probabilities,
                                      std::size_t expert_count,
                                      const Stream* stream) {
@@ -52,6 +63,32 @@ CudaTensor CudaSwiGLUExpert::forward(const CudaTensor& input, const Stream* stre
     return output_.forward(activated, stream);
 }
 
+void CudaSwiGLUExpert::backward(const CudaTensor& input, const CudaTensor& grad_output,
+                                CudaTensor& grad_input, CudaSwiGLUExpertGradients& gradients,
+                                const Stream* stream) const {
+    initialize_linear_gradients(gate_, gradients.gate, stream);
+    initialize_linear_gradients(value_, gradients.value, stream);
+    initialize_linear_gradients(output_, gradients.output, stream);
+    auto gate = gate_.forward(input, stream);
+    auto value = value_.forward(input, stream);
+    auto activated = swiglu(gate, value, stream);
+    auto grad_activated = zeros_like(activated.shape(), stream);
+    output_.backward(activated, grad_output, grad_activated,
+                     gradients.output.weight, gradients.output.bias, stream);
+
+    auto grad_gate = zeros_like(gate.shape(), stream);
+    auto grad_value = zeros_like(value.shape(), stream);
+    swiglu_backward(gate, value, grad_activated, grad_gate, grad_value, stream);
+
+    auto grad_gate_input = zeros_like(input.shape(), stream);
+    auto grad_value_input = zeros_like(input.shape(), stream);
+    gate_.backward(input, grad_gate, grad_gate_input,
+                   gradients.gate.weight, gradients.gate.bias, stream);
+    value_.backward(input, grad_value, grad_value_input,
+                    gradients.value.weight, gradients.value.bias, stream);
+    grad_input = add(grad_gate_input, grad_value_input, stream);
+}
+
 CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream)
     : CudaExpertCellBank(bank.named_parameters(), "", bank.size(), stream) {
     if (bank.routing_mode() != RoutingMode::Top1)
@@ -84,12 +121,37 @@ CudaTensor CudaExpertCellBank::forward(const CudaTensor& input, const Stream* st
     const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
     last_routes_ = top1_routes(probabilities, experts_.size(), stream);
     const auto routes = route_tensor(last_routes_, shape, stream);
-    CudaTensor mixed({shape}, std::vector<float>(input.numel(), 0.0f), stream);
+    CudaTensor mixed = zeros_like(shape, stream);
     for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
         auto expert_output = experts_[expert]->forward(input, stream);
         mixed = add(mixed, select_expert_rows(expert_output, routes, expert, stream), stream);
     }
     return mixed;
+}
+
+void CudaExpertCellBank::backward(const CudaTensor& input, const CudaTensor& grad_output,
+                                  CudaTensor& grad_input, CudaExpertCellBankGradients& gradients,
+                                  const Stream* stream) const {
+    if (input.shape().size() != 3 || grad_output.shape() != input.shape())
+        throw std::invalid_argument("nism cuda: expert bank backward shape mismatch");
+    const auto tokens = input.shape()[0] * input.shape()[1];
+    if (last_routes_.size() != tokens)
+        throw std::logic_error("nism cuda: expert bank backward requires a preceding forward");
+
+    initialize_linear_gradients(*router_, gradients.router, stream);
+    gradients.experts.clear();
+    gradients.experts.resize(experts_.size());
+    grad_input = zeros_like(input.shape(), stream);
+    const auto routes = route_tensor(last_routes_, input.shape(), stream);
+    for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
+        auto selected_grad = select_expert_rows(grad_output, routes, expert, stream);
+        CudaTensor expert_grad_input;
+        experts_[expert]->backward(input, selected_grad, expert_grad_input,
+                                   gradients.experts[expert], stream);
+        grad_input = add(grad_input, expert_grad_input, stream);
+    }
+    // Top1 argmax is discrete. Its router derivative is intentionally zero until
+    // the differentiable Soft routing path is added.
 }
 
 CudaNestedExpertBank::CudaNestedExpertBank(const ExpertCellBank& main_bank,

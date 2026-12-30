@@ -28,8 +28,8 @@ int main() {
     const nism::Tensor cpu_input({3, 4}, input_values);
     const auto cpu_output = cpu_bank.forward(cpu_input);
     nism::cuda_runtime::CudaExpertCellBank cuda_bank(cpu_bank);
-    const auto gpu_output = cuda_bank.forward(
-        nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values)).to_cpu();
+    nism::cuda_runtime::CudaTensor gpu_input({1, 3, 4}, input_values);
+    const auto gpu_output = cuda_bank.forward(gpu_input).to_cpu();
     assert(cpu_output.numel() == gpu_output.numel());
     assert(cpu_bank.last_routes() == cuda_bank.last_routes());
     float max_error = 0.0f;
@@ -37,6 +37,28 @@ int main() {
         max_error = std::max(max_error, std::abs(cpu_output.data()[index] - gpu_output.data()[index]));
     std::cout << "cuda-expert-test: max_abs_error=" << max_error << "\n";
     assert(max_error < 5e-2f);
+
+    nism::cuda_runtime::CudaTensor grad_output(
+        {1, 3, 4}, std::vector<float>(input_values.size(), 1.0f));
+    nism::cuda_runtime::CudaTensor grad_input;
+    nism::cuda_runtime::CudaExpertCellBankGradients gradients;
+    cuda_bank.backward(gpu_input, grad_output, grad_input, gradients);
+    const auto grad_input_values = grad_input.download();
+    assert(std::all_of(grad_input_values.begin(), grad_input_values.end(),
+                       [](float value) { return std::isfinite(value); }));
+    const auto router_gradients = gradients.router.weight.download();
+    assert(std::all_of(router_gradients.begin(), router_gradients.end(),
+                       [](float value) { return value == 0.0f; }));
+    bool has_expert_gradient = false;
+    for (const auto& expert_gradients : gradients.experts) {
+        const auto values = expert_gradients.output.weight.download();
+        has_expert_gradient = has_expert_gradient || std::any_of(
+            values.begin(), values.end(), [](float value) {
+                return std::isfinite(value) && std::abs(value) > 1e-7f;
+            });
+    }
+    assert(has_expert_gradient);
+    std::cout << "cuda-expert-test: Top1 expert backward passed\n";
 
     nism::HierarchicalLanguageModel hierarchical(4, 4, 8, 1, 8);
     hierarchical.main_bank().set_routing_mode(nism::RoutingMode::Top1);

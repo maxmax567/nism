@@ -105,7 +105,8 @@ int main() {
     const float probability = 1.0f / (1.0f + std::exp(2.0f));
     const float score_gradient = probability * (1.0f - probability) * 2.0f;
     assert(std::abs(query_result[0]) < 1e-5f);
-    assert(std::abs(query_result[1] - score_gradient * 2.0f) < 1e-5f);
+    // dQ = dS * K; with K=[3,4], the two score terms combine to score_gradient.
+    assert(std::abs(query_result[1] - score_gradient) < 1e-5f);
     assert(std::abs(key_result[0] + score_gradient * 2.0f) < 1e-5f);
     assert(std::abs(key_result[1] - score_gradient * 2.0f) < 1e-5f);
     assert(std::abs(value_attention_result[0] - (1.0f + 2.0f * probability)) < 1e-5f);

@@ -140,6 +140,13 @@ int main() {
     assert(std::abs(cross_entropy_gradient[1] - (1.0f / first_denominator) / 2.0f) < 1e-5f);
     assert(std::abs(cross_entropy_gradient[5] -
                     (std::exp(2.0f) / second_denominator - 1.0f) / 2.0f) < 1e-5f);
+
+    CudaTensor router_logits({1, 2, 3}, {1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 0.0f});
+    const auto router_probabilities = nism::cuda_runtime::batched_softmax_rows(router_logits).download();
+    const float router_denominator = std::exp(1.0f) + std::exp(2.0f) + std::exp(3.0f);
+    assert(std::abs(router_probabilities[0] - std::exp(1.0f) / router_denominator) < 1e-5f);
+    assert(std::abs(router_probabilities[2] - std::exp(3.0f) / router_denominator) < 1e-5f);
+    assert(std::abs(router_probabilities[3] - 1.0f / 3.0f) < 1e-5f);
     std::cout << "cuda-backward-test: backward primitives, cross-entropy and AdamW passed\n";
     return 0;
 }

@@ -80,6 +80,9 @@ CudaTensor embedding_lookup(const CudaTensor& token_ids, const CudaTensor& weigh
 CudaTensor batched_add_bias(const CudaTensor& input, const CudaTensor& bias,
                             const Stream* stream = nullptr);
 
+CudaTensor batched_softmax_rows(const CudaTensor& input,
+                                const Stream* stream = nullptr);
+
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
                const Stream* stream = nullptr);
 

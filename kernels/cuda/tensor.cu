@@ -331,6 +331,17 @@ CudaTensor batched_add_bias(const CudaTensor& input, const CudaTensor& bias, con
     bias_kernel<<<(rows * dim + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(input.data()), static_cast<const float*>(bias.data()), static_cast<float*>(output.data()), rows, dim);
     check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
 }
+CudaTensor batched_softmax_rows(const CudaTensor& input, const Stream* stream) {
+    if (input.shape().size() != 3) throw std::invalid_argument("nism cuda: softmax expects [B,T,D]");
+    const auto& shape = input.shape();
+    CudaTensor output(shape);
+    cuda_backend::batched_softmax_rows(
+        static_cast<const float*>(input.data()), static_cast<float*>(output.data()),
+        static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]),
+        stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize();
+    return output;
+}
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs, const Stream* stream) {
     if (lhs.shape() != rhs.shape()) throw std::invalid_argument("nism cuda: add shape mismatch"); CudaTensor output(lhs.shape());
     add_kernel<<<(static_cast<int>(lhs.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(lhs.data()), static_cast<const float*>(rhs.data()), static_cast<float*>(output.data()), static_cast<int>(lhs.numel()));

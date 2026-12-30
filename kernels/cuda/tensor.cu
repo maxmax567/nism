@@ -55,6 +55,38 @@ __global__ void select_expert_rows_kernel(const float* expert_output, const floa
     const int token = index / dimension;
     output[index] = static_cast<int>(routes[token]) == expert_index ? expert_output[index] : 0.0f;
 }
+__global__ void scale_expert_probability_kernel(const float* values, const float* probabilities,
+                                                float* output, int tokens, int dimension,
+                                                int experts, int expert_index) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= tokens * dimension) return;
+    const int token = index / dimension;
+    output[index] = values[index] * probabilities[token * experts + expert_index];
+}
+__global__ void expert_probability_gradient_kernel(const float* lhs, const float* rhs,
+                                                   float* destination, int tokens, int dimension,
+                                                   int experts, int expert_index) {
+    const int token = blockIdx.x * blockDim.x + threadIdx.x;
+    if (token >= tokens) return;
+    float dot = 0.0f;
+    for (int dimension_index = 0; dimension_index < dimension; ++dimension_index) {
+        const int index = token * dimension + dimension_index;
+        dot += lhs[index] * rhs[index];
+    }
+    destination[token * experts + expert_index] = dot;
+}
+__global__ void softmax_backward_kernel(const float* probabilities, const float* grad_probabilities,
+                                        float* grad_logits, int rows, int cols) {
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= rows) return;
+    float dot = 0.0f;
+    for (int column = 0; column < cols; ++column)
+        dot += grad_probabilities[row * cols + column] * probabilities[row * cols + column];
+    for (int column = 0; column < cols; ++column) {
+        const int index = row * cols + column;
+        grad_logits[index] = probabilities[index] * (grad_probabilities[index] - dot);
+    }
+}
 __global__ void swiglu_kernel(const float* gate, const float* value, float* output, int total) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < total) {
@@ -366,6 +398,55 @@ CudaTensor select_expert_rows(const CudaTensor& expert_output, const CudaTensor&
     check(cudaGetLastError());
     if (stream) stream->synchronize();
     return output;
+}
+CudaTensor scale_expert_probability(const CudaTensor& values, const CudaTensor& probabilities,
+                                    std::size_t expert_index, const Stream* stream) {
+    if (values.shape().size() != 3 || probabilities.shape().size() != 3 ||
+        values.shape()[0] != probabilities.shape()[0] || values.shape()[1] != probabilities.shape()[1] ||
+        expert_index >= probabilities.shape()[2])
+        throw std::invalid_argument("nism cuda: expert probability shape mismatch");
+    const auto& shape = values.shape();
+    CudaTensor output(shape);
+    const int tokens = static_cast<int>(shape[0] * shape[1]);
+    const int dimension = static_cast<int>(shape[2]);
+    const int experts = static_cast<int>(probabilities.shape()[2]);
+    scale_expert_probability_kernel<<<(tokens * dimension + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(values.data()), static_cast<const float*>(probabilities.data()),
+        static_cast<float*>(output.data()), tokens, dimension, experts, static_cast<int>(expert_index));
+    check(cudaGetLastError());
+    if (stream) stream->synchronize();
+    return output;
+}
+void write_expert_probability_gradient(const CudaTensor& lhs, const CudaTensor& rhs,
+                                       CudaTensor& destination, std::size_t expert_index,
+                                       const Stream* stream) {
+    if (lhs.shape().size() != 3 || lhs.shape() != rhs.shape() || destination.shape().size() != 3 ||
+        destination.shape()[0] != lhs.shape()[0] || destination.shape()[1] != lhs.shape()[1] ||
+        expert_index >= destination.shape()[2])
+        throw std::invalid_argument("nism cuda: expert probability gradient shape mismatch");
+    const int tokens = static_cast<int>(lhs.shape()[0] * lhs.shape()[1]);
+    const int dimension = static_cast<int>(lhs.shape()[2]);
+    const int experts = static_cast<int>(destination.shape()[2]);
+    expert_probability_gradient_kernel<<<(tokens + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(lhs.data()), static_cast<const float*>(rhs.data()),
+        static_cast<float*>(destination.data()), tokens, dimension, experts,
+        static_cast<int>(expert_index));
+    check(cudaGetLastError());
+    if (stream) stream->synchronize();
+}
+void batched_softmax_backward(const CudaTensor& probabilities, const CudaTensor& grad_probabilities,
+                              CudaTensor& grad_logits, const Stream* stream) {
+    if (probabilities.shape().size() != 3 || probabilities.shape() != grad_probabilities.shape())
+        throw std::invalid_argument("nism cuda: softmax backward shape mismatch");
+    grad_logits.resize(probabilities.shape());
+    const int rows = static_cast<int>(probabilities.shape()[0] * probabilities.shape()[1]);
+    const int cols = static_cast<int>(probabilities.shape()[2]);
+    softmax_backward_kernel<<<(rows + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(probabilities.data()),
+        static_cast<const float*>(grad_probabilities.data()),
+        static_cast<float*>(grad_logits.data()), rows, cols);
+    check(cudaGetLastError());
+    if (stream) stream->synchronize();
 }
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs, const Stream* stream) {
     if (lhs.shape() != rhs.shape()) throw std::invalid_argument("nism cuda: add shape mismatch"); CudaTensor output(lhs.shape());

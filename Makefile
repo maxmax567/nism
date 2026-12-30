@@ -58,7 +58,7 @@ $(CUDA_OPTIMIZER_OBJ): src/cuda_optimizer.cpp include/nism/cuda_optimizer.hpp in
 $(CUDA_EXPERTS_OBJ): src/cuda_experts.cpp include/nism/cuda_experts.hpp include/nism/cuda_tensor.hpp include/nism/experts.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(CUDA_HIERARCHICAL_OBJ): src/cuda_hierarchical_model.cpp include/nism/cuda_hierarchical_model.hpp include/nism/cuda_experts.hpp include/nism/hierarchical_model.hpp | $(BUILD)
+$(CUDA_HIERARCHICAL_OBJ): src/cuda_hierarchical_model.cpp include/nism/cuda_hierarchical_model.hpp include/nism/cuda_experts.hpp include/nism/cuda_optimizer.hpp include/nism/hierarchical_model.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUILD)
@@ -179,7 +179,8 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) 
 	$(BUILD)/cuda-backward-test
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_expert_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o \
-		$(BUILD)/cuda_tensor.o $(CUDA_EXPERTS_OBJ) $(CUDA_HIERARCHICAL_OBJ) \
+		$(BUILD)/cuda_tensor.o $(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) \
+		$(CUDA_EXPERTS_OBJ) $(CUDA_HIERARCHICAL_OBJ) \
 		$(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
 		$(HIERARCHICAL_MODEL_OBJ) \
 		$(TRAINING_OBJ) $(TENSOR_OBJ) \

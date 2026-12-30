@@ -60,6 +60,39 @@ int main() {
     assert(has_expert_gradient);
     std::cout << "cuda-expert-test: Top1 expert backward passed\n";
 
+    cpu_bank.set_routing_mode(nism::RoutingMode::Soft);
+    const auto cpu_soft = cpu_bank.forward(cpu_input);
+    nism::cuda_runtime::CudaExpertCellBank cuda_soft(cpu_bank);
+    const auto gpu_soft = cuda_soft.forward(gpu_input).to_cpu();
+    float soft_error = 0.0f;
+    for (std::size_t index = 0; index < cpu_soft.numel(); ++index)
+        soft_error = std::max(soft_error, std::abs(cpu_soft.data()[index] - gpu_soft.data()[index]));
+    std::cout << "cuda-expert-test: soft_max_abs_error=" << soft_error << "\n";
+    assert(soft_error < 5e-2f);
+    auto cpu_soft_loss = nism::mean_squared_error(cpu_soft, nism::Tensor::zeros(cpu_soft.shape()));
+    cpu_soft_loss.backward();
+    const std::vector<float>* cpu_router_gradient = nullptr;
+    for (const auto& parameter : cpu_bank.named_parameters()) {
+        if (parameter.name == "router.projection.weight") cpu_router_gradient = &parameter.tensor.grad();
+    }
+    assert(cpu_router_gradient != nullptr);
+    const float soft_scale = 2.0f / static_cast<float>(cpu_soft.numel());
+    std::vector<float> soft_grad_values(cpu_soft.numel());
+    for (std::size_t index = 0; index < soft_grad_values.size(); ++index)
+        soft_grad_values[index] = soft_scale * cpu_soft.data()[index];
+    nism::cuda_runtime::CudaTensor soft_grad_output({1, 3, 4}, soft_grad_values);
+    nism::cuda_runtime::CudaTensor soft_grad_input;
+    nism::cuda_runtime::CudaExpertCellBankGradients soft_gradients;
+    cuda_soft.backward(gpu_input, soft_grad_output, soft_grad_input, soft_gradients);
+    const auto gpu_router_gradient = soft_gradients.router.weight.download();
+    assert(gpu_router_gradient.size() == cpu_router_gradient->size());
+    float soft_router_error = 0.0f;
+    for (std::size_t index = 0; index < gpu_router_gradient.size(); ++index)
+        soft_router_error = std::max(soft_router_error,
+            std::abs(gpu_router_gradient[index] - (*cpu_router_gradient)[index]));
+    std::cout << "cuda-expert-test: soft_router_grad_error=" << soft_router_error << "\n";
+    assert(soft_router_error < 1e-3f);
+
     nism::HierarchicalLanguageModel hierarchical(4, 4, 8, 1, 8);
     hierarchical.main_bank().set_routing_mode(nism::RoutingMode::Top1);
     hierarchical.language_bank().set_routing_mode(nism::RoutingMode::Top1);
@@ -75,6 +108,62 @@ int main() {
             std::abs(cpu_nested_output.data()[index] - gpu_nested_output.data()[index]));
     std::cout << "cuda-expert-test: nested_max_abs_error=" << nested_error << "\n";
     assert(nested_error < 5e-2f);
+    nism::cuda_runtime::CudaTensor nested_grad_output(
+        {1, 3, 4}, std::vector<float>(input_values.size(), 1.0f));
+    nism::cuda_runtime::CudaTensor nested_grad_input;
+    nism::cuda_runtime::CudaNestedExpertBankGradients nested_gradients;
+    cuda_nested.backward(nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values),
+                         nested_grad_output, nested_grad_input, nested_gradients);
+    const auto nested_router = nested_gradients.router.weight.download();
+    assert(std::all_of(nested_router.begin(), nested_router.end(),
+                       [](float value) { return value == 0.0f; }));
+    const auto nested_math = nested_gradients.math.output.weight.download();
+    assert(std::any_of(nested_math.begin(), nested_math.end(), [](float value) {
+        return std::isfinite(value) && std::abs(value) > 1e-8f;
+    }) || std::any_of(nested_gradients.language.experts[0].output.weight.download().begin(),
+                      nested_gradients.language.experts[0].output.weight.download().end(),
+                      [](float value) { return std::isfinite(value) && std::abs(value) > 1e-8f; }));
+    std::cout << "cuda-expert-test: nested Top1 backward passed\n";
+
+    hierarchical.main_bank().set_routing_mode(nism::RoutingMode::Soft);
+    hierarchical.language_bank().set_routing_mode(nism::RoutingMode::Soft);
+    const nism::Tensor nested_cpu_input({3, 4}, input_values, true);
+    const auto cpu_nested_soft = hierarchical.main_bank().forward(nested_cpu_input);
+    nism::cuda_runtime::CudaNestedExpertBank cuda_nested_soft(
+        hierarchical.main_bank(), nullptr, hierarchical.language_bank().routing_mode());
+    const auto gpu_nested_soft = cuda_nested_soft.forward(
+        nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values)).to_cpu();
+    float nested_soft_error = 0.0f;
+    for (std::size_t index = 0; index < cpu_nested_soft.numel(); ++index)
+        nested_soft_error = std::max(nested_soft_error,
+            std::abs(cpu_nested_soft.data()[index] - gpu_nested_soft.data()[index]));
+    std::cout << "cuda-expert-test: nested_soft_max_abs_error=" << nested_soft_error << "\n";
+    assert(nested_soft_error < 5e-2f);
+    auto nested_soft_loss = nism::mean_squared_error(
+        cpu_nested_soft, nism::Tensor::zeros(cpu_nested_soft.shape()));
+    nested_soft_loss.backward();
+    const std::vector<float>* cpu_nested_router = nullptr;
+    for (const auto& parameter : hierarchical.main_bank().named_parameters()) {
+        if (parameter.name == "router.projection.weight") cpu_nested_router = &parameter.tensor.grad();
+    }
+    assert(cpu_nested_router != nullptr);
+    const float nested_scale = 2.0f / static_cast<float>(cpu_nested_soft.numel());
+    std::vector<float> nested_soft_grad_values(cpu_nested_soft.numel());
+    for (std::size_t index = 0; index < nested_soft_grad_values.size(); ++index)
+        nested_soft_grad_values[index] = nested_scale * cpu_nested_soft.data()[index];
+    nism::cuda_runtime::CudaTensor nested_soft_grad_input;
+    nism::cuda_runtime::CudaNestedExpertBankGradients nested_soft_gradients;
+    cuda_nested_soft.backward(
+        nism::cuda_runtime::CudaTensor({1, 3, 4}, input_values),
+        nism::cuda_runtime::CudaTensor({1, 3, 4}, nested_soft_grad_values),
+        nested_soft_grad_input, nested_soft_gradients);
+    const auto gpu_nested_router = nested_soft_gradients.router.weight.download();
+    float nested_router_error = 0.0f;
+    for (std::size_t index = 0; index < gpu_nested_router.size(); ++index)
+        nested_router_error = std::max(nested_router_error,
+            std::abs(gpu_nested_router[index] - (*cpu_nested_router)[index]));
+    std::cout << "cuda-expert-test: nested_soft_router_grad_error=" << nested_router_error << "\n";
+    assert(nested_router_error < 1e-3f);
 
     const nism::Tensor hierarchical_tokens({1, 3}, {0.0f, 1.0f, 2.0f});
     const auto cpu_hierarchical_logits = hierarchical.forward_batched(hierarchical_tokens);
@@ -87,5 +176,21 @@ int main() {
             std::abs(cpu_hierarchical_logits.data()[index] - gpu_hierarchical_logits.data()[index]));
     std::cout << "cuda-expert-test: hierarchical_max_abs_error=" << hierarchical_error << "\n";
     assert(hierarchical_error < 5e-2f);
+
+    nism::HierarchicalLanguageModel trainable(16, 8, 16, 1, 16);
+    trainable.main_bank().set_routing_mode(nism::RoutingMode::Soft);
+    trainable.language_bank().set_routing_mode(nism::RoutingMode::Soft);
+    nism::cuda_runtime::CudaHierarchicalLanguageModel cuda_trainable(trainable);
+    const nism::Tensor train_tokens({2, 4}, {
+        0.0f, 1.0f, 2.0f, 3.0f,
+        4.0f, 5.0f, 6.0f, 7.0f,
+    });
+    const float first_loss = cuda_trainable.train_step(train_tokens, train_tokens);
+    float last_loss = first_loss;
+    for (int step = 0; step < 7; ++step) last_loss = cuda_trainable.train_step(train_tokens, train_tokens);
+    std::cout << "cuda-expert-test: hierarchical_train_loss_first=" << first_loss
+              << " hierarchical_train_loss_last=" << last_loss << "\n";
+    assert(std::isfinite(first_loss) && std::isfinite(last_loss));
+    assert(last_loss < first_loss);
     return 0;
 }

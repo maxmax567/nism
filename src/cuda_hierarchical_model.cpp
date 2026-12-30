@@ -3,6 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace nism::cuda_runtime {
 namespace {
@@ -79,6 +80,189 @@ CudaHierarchicalLanguageModel::CudaHierarchicalLanguageModel(
     }
     if (blocks_.empty())
         throw std::invalid_argument("nism cuda: hierarchical model has no transformer blocks");
+
+    std::vector<CudaTensor*> parameters;
+    parameters.push_back(embedding_.get());
+    for (auto& block : blocks_) {
+        parameters.push_back(&block.query->mutable_weight());
+        parameters.push_back(&block.query->mutable_bias());
+        parameters.push_back(&block.key->mutable_weight());
+        parameters.push_back(&block.key->mutable_bias());
+        parameters.push_back(&block.value->mutable_weight());
+        parameters.push_back(&block.value->mutable_bias());
+        parameters.push_back(&block.attention_output->mutable_weight());
+        parameters.push_back(&block.attention_output->mutable_bias());
+        parameters.push_back(&block.gate->mutable_weight());
+        parameters.push_back(&block.gate->mutable_bias());
+        parameters.push_back(&block.feedforward_value->mutable_weight());
+        parameters.push_back(&block.feedforward_value->mutable_bias());
+        parameters.push_back(&block.feedforward_output->mutable_weight());
+        parameters.push_back(&block.feedforward_output->mutable_bias());
+    }
+    main_bank_->append_parameters(parameters);
+    parameters.push_back(&language_head_->mutable_weight());
+    parameters.push_back(&language_head_->mutable_bias());
+    optimizer_ = std::make_unique<CudaAdamW>(std::move(parameters));
+}
+
+float CudaHierarchicalLanguageModel::train_step(const Tensor& token_ids, const Tensor& targets,
+                                                const Stream* stream) {
+    if (token_ids.shape().size() != 2 || targets.shape() != token_ids.shape())
+        throw std::invalid_argument("nism cuda: hierarchical train_step expects token and target tensors [B,T]");
+    const auto batch = token_ids.shape()[0];
+    const auto sequence = token_ids.shape()[1];
+    for (const auto value : token_ids.data()) {
+        if (value < 0.0f || static_cast<std::size_t>(value) >= vocabulary_size_)
+            throw std::invalid_argument("nism cuda: hierarchical token out of vocabulary");
+    }
+    for (const auto value : targets.data()) {
+        if (value < 0.0f || static_cast<std::size_t>(value) >= vocabulary_size_)
+            throw std::invalid_argument("nism cuda: hierarchical target out of vocabulary");
+    }
+
+    struct BlockCache {
+        CudaTensor input;
+        CudaTensor attention_norm;
+        CudaTensor query;
+        CudaTensor key;
+        CudaTensor value;
+        CudaTensor attended;
+        CudaTensor attention_output;
+        CudaTensor residual;
+        CudaTensor feedforward_norm;
+        CudaTensor gate;
+        CudaTensor feedforward_value;
+        CudaTensor activated;
+        CudaTensor feedforward_output;
+    };
+    struct LinearGradients {
+        CudaTensor weight;
+        CudaTensor bias;
+    };
+    struct BlockGradients {
+        LinearGradients query, key, value, attention_output;
+        LinearGradients gate, feedforward_value, feedforward_output;
+    };
+
+    CudaTensor device_tokens(token_ids.shape(), token_ids.data(), stream);
+    CudaTensor device_targets(targets.shape(), targets.data(), stream);
+    CudaTensor hidden = embedding_lookup(device_tokens, *embedding_, batch, sequence,
+                                         vocabulary_size_, embedding_dimension_, stream);
+    std::vector<BlockCache> cache(blocks_.size());
+    for (std::size_t index = 0; index < blocks_.size(); ++index) {
+        auto& saved = cache[index];
+        saved.input = std::move(hidden);
+        saved.attention_norm = batched_rms_norm(saved.input, 1e-5f, stream);
+        saved.query = blocks_[index].query->forward(saved.attention_norm, stream);
+        saved.key = blocks_[index].key->forward(saved.attention_norm, stream);
+        saved.value = blocks_[index].value->forward(saved.attention_norm, stream);
+        saved.attended = causal_attention(saved.query, saved.key, saved.value,
+                                          blocks_[index].attention_scale, stream);
+        saved.attention_output = blocks_[index].attention_output->forward(saved.attended, stream);
+        saved.residual = add(saved.input, saved.attention_output, stream);
+        saved.feedforward_norm = batched_rms_norm(saved.residual, 1e-5f, stream);
+        saved.gate = blocks_[index].gate->forward(saved.feedforward_norm, stream);
+        saved.feedforward_value = blocks_[index].feedforward_value->forward(saved.feedforward_norm, stream);
+        saved.activated = swiglu(saved.gate, saved.feedforward_value, stream);
+        saved.feedforward_output = blocks_[index].feedforward_output->forward(saved.activated, stream);
+        hidden = add(saved.residual, saved.feedforward_output, stream);
+    }
+
+    CudaTensor bank_input = std::move(hidden);
+    hidden = main_bank_->forward(bank_input, stream);
+    CudaTensor logits = language_head_->forward(hidden, stream);
+    CudaTensor grad_logits;
+    const float loss = cross_entropy_backward(logits, device_targets, grad_logits, stream);
+
+    std::vector<BlockGradients> gradients(blocks_.size());
+    LinearGradients head_gradients;
+    CudaTensor grad_hidden;
+    language_head_->backward(hidden, grad_logits, grad_hidden,
+                             head_gradients.weight, head_gradients.bias, stream);
+    CudaNestedExpertBankGradients bank_gradients;
+    CudaTensor grad_bank_input;
+    main_bank_->backward(bank_input, grad_hidden, grad_bank_input, bank_gradients, stream);
+    grad_hidden = std::move(grad_bank_input);
+
+    for (std::size_t reverse = blocks_.size(); reverse-- > 0;) {
+        auto& saved = cache[reverse];
+        auto& block = blocks_[reverse];
+        auto& grad = gradients[reverse];
+        CudaTensor grad_residual = std::move(grad_hidden);
+        CudaTensor grad_activated;
+        block.feedforward_output->backward(saved.activated, grad_residual, grad_activated,
+                                           grad.feedforward_output.weight,
+                                           grad.feedforward_output.bias, stream);
+        CudaTensor grad_gate;
+        CudaTensor grad_feedforward_value;
+        swiglu_backward(saved.gate, saved.feedforward_value, grad_activated,
+                        grad_gate, grad_feedforward_value, stream);
+        CudaTensor grad_norm_gate;
+        CudaTensor grad_norm_value;
+        block.gate->backward(saved.feedforward_norm, grad_gate, grad_norm_gate,
+                             grad.gate.weight, grad.gate.bias, stream);
+        block.feedforward_value->backward(saved.feedforward_norm, grad_feedforward_value, grad_norm_value,
+                                          grad.feedforward_value.weight,
+                                          grad.feedforward_value.bias, stream);
+        CudaTensor grad_norm = add(grad_norm_gate, grad_norm_value, stream);
+        CudaTensor grad_from_norm;
+        batched_rms_norm_backward(saved.residual, grad_norm, grad_from_norm, 1e-5f, stream);
+        grad_residual = add(grad_residual, grad_from_norm, stream);
+
+        CudaTensor grad_attended;
+        block.attention_output->backward(saved.attended, grad_residual, grad_attended,
+                                         grad.attention_output.weight,
+                                         grad.attention_output.bias, stream);
+        CudaTensor grad_query;
+        CudaTensor grad_key;
+        CudaTensor grad_value_attention;
+        causal_attention_backward(saved.query, saved.key, saved.value, grad_attended,
+                                  grad_query, grad_key, grad_value_attention,
+                                  block.attention_scale, stream);
+        CudaTensor grad_norm_query;
+        CudaTensor grad_norm_key;
+        CudaTensor grad_norm_value_attention;
+        block.query->backward(saved.attention_norm, grad_query, grad_norm_query,
+                              grad.query.weight, grad.query.bias, stream);
+        block.key->backward(saved.attention_norm, grad_key, grad_norm_key,
+                            grad.key.weight, grad.key.bias, stream);
+        block.value->backward(saved.attention_norm, grad_value_attention,
+                              grad_norm_value_attention, grad.value.weight,
+                              grad.value.bias, stream);
+        CudaTensor grad_attention_norm = add(grad_norm_query, grad_norm_key, stream);
+        grad_attention_norm = add(grad_attention_norm, grad_norm_value_attention, stream);
+        CudaTensor grad_input_norm;
+        batched_rms_norm_backward(saved.input, grad_attention_norm, grad_input_norm, 1e-5f, stream);
+        grad_hidden = add(grad_residual, grad_input_norm, stream);
+    }
+
+    CudaTensor embedding_gradient;
+    embedding_lookup_backward(device_tokens, grad_hidden, embedding_gradient,
+                              vocabulary_size_, embedding_dimension_, stream);
+
+    std::vector<const CudaTensor*> parameter_gradients;
+    parameter_gradients.push_back(&embedding_gradient);
+    for (const auto& gradient : gradients) {
+        parameter_gradients.push_back(&gradient.query.weight);
+        parameter_gradients.push_back(&gradient.query.bias);
+        parameter_gradients.push_back(&gradient.key.weight);
+        parameter_gradients.push_back(&gradient.key.bias);
+        parameter_gradients.push_back(&gradient.value.weight);
+        parameter_gradients.push_back(&gradient.value.bias);
+        parameter_gradients.push_back(&gradient.attention_output.weight);
+        parameter_gradients.push_back(&gradient.attention_output.bias);
+        parameter_gradients.push_back(&gradient.gate.weight);
+        parameter_gradients.push_back(&gradient.gate.bias);
+        parameter_gradients.push_back(&gradient.feedforward_value.weight);
+        parameter_gradients.push_back(&gradient.feedforward_value.bias);
+        parameter_gradients.push_back(&gradient.feedforward_output.weight);
+        parameter_gradients.push_back(&gradient.feedforward_output.bias);
+    }
+    bank_gradients.append(parameter_gradients);
+    parameter_gradients.push_back(&head_gradients.weight);
+    parameter_gradients.push_back(&head_gradients.bias);
+    optimizer_->step(parameter_gradients, stream);
+    return loss;
 }
 
 CudaTensor CudaHierarchicalLanguageModel::forward_device(const Tensor& token_ids,

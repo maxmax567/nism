@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nism/cuda_experts.hpp"
+#include "nism/cuda_optimizer.hpp"
 #include "nism/cuda_tensor.hpp"
 #include "nism/hierarchical_model.hpp"
 
@@ -21,6 +22,9 @@ public:
                                             const Stream* stream = nullptr) const;
     [[nodiscard]] Tensor forward(const Tensor& token_ids,
                                  const Stream* stream = nullptr) const;
+    // Runs one teacher-forced hierarchical update entirely on CUDA.
+    [[nodiscard]] float train_step(const Tensor& token_ids, const Tensor& targets,
+                                   const Stream* stream = nullptr);
     [[nodiscard]] std::size_t vocabulary_size() const noexcept { return vocabulary_size_; }
     [[nodiscard]] std::size_t embedding_dimension() const noexcept { return embedding_dimension_; }
     [[nodiscard]] std::size_t layers() const noexcept { return blocks_.size(); }
@@ -41,6 +45,7 @@ private:
     std::vector<Block> blocks_;
     std::unique_ptr<CudaNestedExpertBank> main_bank_;
     std::unique_ptr<CudaLinear> language_head_;
+    std::unique_ptr<CudaAdamW> optimizer_;
     std::size_t vocabulary_size_ = 0;
     std::size_t embedding_dimension_ = 0;
 };

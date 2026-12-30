@@ -89,16 +89,24 @@ void CudaSwiGLUExpert::backward(const CudaTensor& input, const CudaTensor& grad_
     grad_input = add(grad_gate_input, grad_value_input, stream);
 }
 
-CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream)
-    : CudaExpertCellBank(bank.named_parameters(), "", bank.size(), stream) {
-    if (bank.routing_mode() != RoutingMode::Top1)
-        throw std::invalid_argument("nism cuda: CudaExpertCellBank initially supports Top1 routing only");
+void CudaSwiGLUExpert::append_parameters(std::vector<CudaTensor*>& parameters) {
+    parameters.push_back(&gate_.mutable_weight());
+    parameters.push_back(&gate_.mutable_bias());
+    parameters.push_back(&value_.mutable_weight());
+    parameters.push_back(&value_.mutable_bias());
+    parameters.push_back(&output_.mutable_weight());
+    parameters.push_back(&output_.mutable_bias());
 }
+
+CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream)
+    : CudaExpertCellBank(bank.named_parameters(), "", bank.size(), bank.routing_mode(), stream) {}
 
 CudaExpertCellBank::CudaExpertCellBank(const std::vector<NamedParameter>& parameters,
                                        const std::string& prefix,
                                        std::size_t expert_count,
-                                       const Stream* stream) {
+                                       RoutingMode mode,
+                                       const Stream* stream)
+    : mode_(mode) {
     router_ = std::make_unique<CudaLinear>(
         parameter(parameters, prefix + "router.projection.weight"),
         parameter(parameters, prefix + "router.projection.bias"), stream);
@@ -120,8 +128,15 @@ CudaTensor CudaExpertCellBank::forward(const CudaTensor& input, const Stream* st
     const auto& shape = input.shape();
     const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
     last_routes_ = top1_routes(probabilities, experts_.size(), stream);
-    const auto routes = route_tensor(last_routes_, shape, stream);
     CudaTensor mixed = zeros_like(shape, stream);
+    if (mode_ == RoutingMode::Soft) {
+        for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
+            auto expert_output = experts_[expert]->forward(input, stream);
+            mixed = add(mixed, scale_expert_probability(expert_output, probabilities, expert, stream), stream);
+        }
+        return mixed;
+    }
+    const auto routes = route_tensor(last_routes_, shape, stream);
     for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
         auto expert_output = experts_[expert]->forward(input, stream);
         mixed = add(mixed, select_expert_rows(expert_output, routes, expert, stream), stream);
@@ -142,6 +157,27 @@ void CudaExpertCellBank::backward(const CudaTensor& input, const CudaTensor& gra
     gradients.experts.clear();
     gradients.experts.resize(experts_.size());
     grad_input = zeros_like(input.shape(), stream);
+    if (mode_ == RoutingMode::Soft) {
+        const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
+        auto grad_probabilities = zeros_like(probabilities.shape(), stream);
+        for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
+            auto expert_output = experts_[expert]->forward(input, stream);
+            auto selected_grad = scale_expert_probability(grad_output, probabilities, expert, stream);
+            CudaTensor expert_grad_input;
+            experts_[expert]->backward(input, selected_grad, expert_grad_input,
+                                       gradients.experts[expert], stream);
+            grad_input = add(grad_input, expert_grad_input, stream);
+            write_expert_probability_gradient(expert_output, grad_output, grad_probabilities,
+                                              expert, stream);
+        }
+        CudaTensor grad_logits;
+        batched_softmax_backward(probabilities, grad_probabilities, grad_logits, stream);
+        CudaTensor grad_router_input;
+        router_->backward(input, grad_logits, grad_router_input,
+                          gradients.router.weight, gradients.router.bias, stream);
+        grad_input = add(grad_input, grad_router_input, stream);
+        return;
+    }
     const auto routes = route_tensor(last_routes_, input.shape(), stream);
     for (std::size_t expert = 0; expert < experts_.size(); ++expert) {
         auto selected_grad = select_expert_rows(grad_output, routes, expert, stream);
@@ -150,15 +186,22 @@ void CudaExpertCellBank::backward(const CudaTensor& input, const CudaTensor& gra
                                    gradients.experts[expert], stream);
         grad_input = add(grad_input, expert_grad_input, stream);
     }
-    // Top1 argmax is discrete. Its router derivative is intentionally zero until
-    // the differentiable Soft routing path is added.
+    // Top1 argmax is discrete, so the router gradient stays zero.
+}
+
+void CudaExpertCellBank::append_parameters(std::vector<CudaTensor*>& parameters) {
+    parameters.push_back(&router_->mutable_weight());
+    parameters.push_back(&router_->mutable_bias());
+    for (auto& expert : experts_) expert->append_parameters(parameters);
 }
 
 CudaNestedExpertBank::CudaNestedExpertBank(const ExpertCellBank& main_bank,
-                                           const Stream* stream)
-    : language_bank_(main_bank.named_parameters(), "experts.0.", 2, stream) {
-    if (main_bank.routing_mode() != RoutingMode::Top1 || main_bank.size() != 2)
-        throw std::invalid_argument("nism cuda: nested bank expects a two-expert Top1 main bank");
+                                           const Stream* stream,
+                                           RoutingMode language_mode)
+    : language_bank_(main_bank.named_parameters(), "experts.0.", 2, language_mode, stream),
+      mode_(main_bank.routing_mode()) {
+    if (main_bank.size() != 2)
+        throw std::invalid_argument("nism cuda: nested bank expects a two-expert main bank");
     const auto parameters = main_bank.named_parameters();
     router_ = std::make_unique<CudaLinear>(
         parameter(parameters, "router.projection.weight"),
@@ -177,12 +220,65 @@ CudaTensor CudaNestedExpertBank::forward(const CudaTensor& input, const Stream* 
     const auto& shape = input.shape();
     const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
     last_routes_ = top1_routes(probabilities, 2, stream);
-    const auto routes = route_tensor(last_routes_, shape, stream);
     auto language_output = language_bank_.forward(input, stream);
     auto math_output = math_expert_->forward(input, stream);
+    if (mode_ == RoutingMode::Soft) {
+        auto mixed = scale_expert_probability(language_output, probabilities, 0, stream);
+        return add(mixed, scale_expert_probability(math_output, probabilities, 1, stream), stream);
+    }
+    const auto routes = route_tensor(last_routes_, shape, stream);
     auto mixed = select_expert_rows(language_output, routes, 0, stream);
     mixed = add(mixed, select_expert_rows(math_output, routes, 1, stream), stream);
     return mixed;
+}
+
+void CudaNestedExpertBank::backward(const CudaTensor& input, const CudaTensor& grad_output,
+                                    CudaTensor& grad_input, CudaNestedExpertBankGradients& gradients,
+                                    const Stream* stream) {
+    if (input.shape().size() != 3 || grad_output.shape() != input.shape())
+        throw std::invalid_argument("nism cuda: nested bank backward shape mismatch");
+    const auto tokens = input.shape()[0] * input.shape()[1];
+    if (last_routes_.size() != tokens)
+        throw std::logic_error("nism cuda: nested bank backward requires a preceding forward");
+
+    initialize_linear_gradients(*router_, gradients.router, stream);
+    grad_input = zeros_like(input.shape(), stream);
+    auto language_output = language_bank_.forward(input, stream);
+    auto math_output = math_expert_->forward(input, stream);
+    CudaTensor language_grad;
+    CudaTensor math_grad;
+    if (mode_ == RoutingMode::Soft) {
+        const auto probabilities = batched_softmax_rows(router_->forward(input, stream), stream);
+        language_grad = scale_expert_probability(grad_output, probabilities, 0, stream);
+        math_grad = scale_expert_probability(grad_output, probabilities, 1, stream);
+        auto grad_probabilities = zeros_like(probabilities.shape(), stream);
+        write_expert_probability_gradient(language_output, grad_output, grad_probabilities, 0, stream);
+        write_expert_probability_gradient(math_output, grad_output, grad_probabilities, 1, stream);
+        CudaTensor grad_logits;
+        batched_softmax_backward(probabilities, grad_probabilities, grad_logits, stream);
+        CudaTensor grad_router_input;
+        router_->backward(input, grad_logits, grad_router_input,
+                          gradients.router.weight, gradients.router.bias, stream);
+        grad_input = add(grad_input, grad_router_input, stream);
+    } else {
+        const auto routes = route_tensor(last_routes_, input.shape(), stream);
+        language_grad = select_expert_rows(grad_output, routes, 0, stream);
+        math_grad = select_expert_rows(grad_output, routes, 1, stream);
+    }
+
+    CudaTensor language_grad_input;
+    CudaTensor math_grad_input;
+    language_bank_.backward(input, language_grad, language_grad_input, gradients.language, stream);
+    math_expert_->backward(input, math_grad, math_grad_input, gradients.math, stream);
+    grad_input = add(grad_input, language_grad_input, stream);
+    grad_input = add(grad_input, math_grad_input, stream);
+}
+
+void CudaNestedExpertBank::append_parameters(std::vector<CudaTensor*>& parameters) {
+    parameters.push_back(&router_->mutable_weight());
+    parameters.push_back(&router_->mutable_bias());
+    language_bank_.append_parameters(parameters);
+    math_expert_->append_parameters(parameters);
 }
 
 } // namespace nism::cuda_runtime

@@ -88,6 +88,22 @@ CudaTensor select_expert_rows(const CudaTensor& expert_output,
                               std::size_t expert_index,
                               const Stream* stream = nullptr);
 
+// values[b,t,d] * probabilities[b,t,expert_index]
+CudaTensor scale_expert_probability(const CudaTensor& values,
+                                    const CudaTensor& probabilities,
+                                    std::size_t expert_index,
+                                    const Stream* stream = nullptr);
+
+// destination[b,t,expert_index] = dot(lhs[b,t], rhs[b,t])
+void write_expert_probability_gradient(const CudaTensor& lhs, const CudaTensor& rhs,
+                                       CudaTensor& destination, std::size_t expert_index,
+                                       const Stream* stream = nullptr);
+
+void batched_softmax_backward(const CudaTensor& probabilities,
+                              const CudaTensor& grad_probabilities,
+                              CudaTensor& grad_logits,
+                              const Stream* stream = nullptr);
+
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
                const Stream* stream = nullptr);
 

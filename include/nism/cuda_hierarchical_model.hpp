@@ -25,6 +25,14 @@ public:
     // Runs one teacher-forced hierarchical update entirely on CUDA.
     [[nodiscard]] float train_step(const Tensor& token_ids, const Tensor& targets,
                                    const Stream* stream = nullptr);
+    void sync_to_host(HierarchicalLanguageModel& model,
+                      const Stream* stream = nullptr) const;
+    [[nodiscard]] const std::vector<std::size_t>& last_main_routes() const noexcept {
+        return main_bank_->last_routes();
+    }
+    [[nodiscard]] const std::vector<std::size_t>& last_language_routes() const noexcept {
+        return main_bank_->last_language_routes();
+    }
     [[nodiscard]] std::size_t vocabulary_size() const noexcept { return vocabulary_size_; }
     [[nodiscard]] std::size_t embedding_dimension() const noexcept { return embedding_dimension_; }
     [[nodiscard]] std::size_t layers() const noexcept { return blocks_.size(); }

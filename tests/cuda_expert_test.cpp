@@ -192,5 +192,18 @@ int main() {
               << " hierarchical_train_loss_last=" << last_loss << "\n";
     assert(std::isfinite(first_loss) && std::isfinite(last_loss));
     assert(last_loss < first_loss);
+    assert(cuda_trainable.last_main_routes().size() == train_tokens.numel());
+    assert(cuda_trainable.last_language_routes().size() == train_tokens.numel());
+
+    cuda_trainable.sync_to_host(trainable);
+    const auto synced_cpu_logits = trainable.forward_batched(train_tokens);
+    const auto synced_gpu_logits = cuda_trainable.forward(train_tokens);
+    assert(synced_cpu_logits.numel() == synced_gpu_logits.numel());
+    float sync_error = 0.0f;
+    for (std::size_t index = 0; index < synced_cpu_logits.numel(); ++index)
+        sync_error = std::max(sync_error,
+            std::abs(synced_cpu_logits.data()[index] - synced_gpu_logits.data()[index]));
+    std::cout << "cuda-expert-test: hierarchical_sync_max_abs_error=" << sync_error << "\n";
+    assert(sync_error < 1e-4f);
     return 0;
 }

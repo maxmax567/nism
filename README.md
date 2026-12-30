@@ -26,15 +26,16 @@ The normal CUDA language model training path is implemented and is being validat
 | CUDA tensor operations | Complete | Matmul, embedding, RMSNorm, SwiGLU and attention |
 | CUDA backward primitives | Complete | Includes analytical tests |
 | CUDA cross-entropy | Complete | Stable softmax/log-loss and logits gradient |
-| CUDA router softmax | Implemented | Row-wise softmax primitive for expert routing |
-| CUDA flat Expert Cell bank | Implemented | Top1 router, SwiGLU experts and GPU token recomposition |
+| CUDA router softmax | Complete | Row-wise softmax primitive and backward for expert routing |
+| CUDA flat Expert Cell bank | Complete | Top1 and Soft routing, SwiGLU experts and GPU token recomposition |
 | CUDA `AdamW` | Complete | Moments and parameter updates stay on device |
 | CUDA `LanguageModel` forward | Validated | CPU/CUDA max error previously measured at `2.23517e-08` |
 | CUDA `LanguageModel::train_step()` | Implemented | Full Transformer forward/backward and AdamW update |
 | CUDA bias-gradient reduction | Implemented | Runs on GPU without a temporary host download |
 | CUDA loss reduction | Validating | RTX 3060 smoke test checks that loss decreases |
-| CUDA hierarchical forward | Next | Routing and nested Expert Cells |
-| CUDA hierarchical backward | Pending | Requires routing-aware activation and gradient caches |
+| CUDA hierarchical forward | Validated | Nested main/language routing (Top1 and Soft) matches CPU |
+| CUDA hierarchical backward | Validated | Top1 and Soft routing-aware backward with analytical tests |
+| CUDA hierarchical `train_step()` | Validated | Decreasing-loss smoke test, route inspection and `sync_to_host()` |
 | CUDA RAM/VRAM expert dispatcher | Pending | Physical expert movement, LRU cache and prefetch |
 | AMD GPU backend | Planned | Future GPU backend after CUDA stabilization |
 | Intel GPU backend | Future | Planned after the AMD backend and common GPU abstractions |
@@ -67,12 +68,12 @@ The percentages below are engineering progress estimates. A component is marked 
 | CUDA bias-gradient reduction | 100% | No temporary host-side reduction remains |
 | CUDA router softmax | 100% | Row-wise routing probabilities tested analytically |
 | Flat CUDA Expert Cell bank | 100% | Top1 routing, SwiGLU experts and GPU recomposition tested |
-| Nested hierarchical CUDA forward | 15% | Building blocks exist; main/language bank integration pending |
-| Nested hierarchical CUDA backward | 0% | Not implemented yet |
-| Tiny hierarchical CUDA training | 0% | Depends on nested forward and backward |
+| Nested hierarchical CUDA forward | 100% | Main/language nested bank matches CPU in Top1 and Soft modes |
+| Nested hierarchical CUDA backward | 100% | Top1 and Soft routing-aware backward validated against CPU |
+| Tiny hierarchical CUDA training | 100% | `train_step()`, route inspection and `sync_to_host()` validated |
 | RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
 | Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
-| CUDA checkpointing and accumulation | 10% | Existing CPU checkpoint concepts; CUDA state support pending |
+| CUDA checkpointing and accumulation | 35% | `sync_to_host()` enables CPU `.nckp` saving; CUDA optimizer state pending |
 | AMD GPU backend | 0% | Planned after CUDA stabilization |
 | Intel GPU backend | 0% | Future backend |
 | Apple GPU backend | 0% | Future Metal-based backend |

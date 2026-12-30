@@ -68,6 +68,9 @@ public:
                   CudaTensor& grad_input, CudaSwiGLUExpertGradients& gradients,
                   const Stream* stream = nullptr) const;
     void append_parameters(std::vector<CudaTensor*>& parameters);
+    void sync_to_host(std::vector<NamedParameter>& parameters,
+                      const std::string& prefix,
+                      const Stream* stream = nullptr) const;
 
 private:
     CudaLinear gate_;
@@ -92,6 +95,9 @@ public:
                   CudaTensor& grad_input, CudaExpertCellBankGradients& gradients,
                   const Stream* stream = nullptr) const;
     void append_parameters(std::vector<CudaTensor*>& parameters);
+    void sync_to_host(std::vector<NamedParameter>& parameters,
+                      const std::string& prefix,
+                      const Stream* stream = nullptr) const;
     [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept {
         return last_routes_;
     }
@@ -119,8 +125,14 @@ public:
                   CudaTensor& grad_input, CudaNestedExpertBankGradients& gradients,
                   const Stream* stream = nullptr);
     void append_parameters(std::vector<CudaTensor*>& parameters);
+    void sync_to_host(std::vector<NamedParameter>& parameters,
+                      const std::string& prefix,
+                      const Stream* stream = nullptr) const;
     [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept {
         return last_routes_;
+    }
+    [[nodiscard]] const std::vector<std::size_t>& last_language_routes() const noexcept {
+        return language_bank_.last_routes();
     }
     [[nodiscard]] RoutingMode routing_mode() const noexcept { return mode_; }
 

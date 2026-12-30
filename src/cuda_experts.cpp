@@ -14,6 +14,25 @@ const Tensor& parameter(const std::vector<NamedParameter>& parameters, const std
     throw std::invalid_argument("nism cuda: missing expert parameter " + name);
 }
 
+Tensor& mutable_parameter(std::vector<NamedParameter>& parameters, const std::string& name) {
+    for (auto& item : parameters) {
+        if (item.name == name) return item.tensor;
+    }
+    throw std::invalid_argument("nism cuda: missing expert parameter " + name);
+}
+
+void sync_tensor_to_host(const CudaTensor& source, Tensor& destination, const Stream* stream) {
+    if (destination.shape() != source.shape())
+        throw std::invalid_argument("nism cuda: host sync shape mismatch");
+    destination.data() = source.download(stream);
+}
+
+void sync_linear_to_host(const CudaLinear& linear, std::vector<NamedParameter>& parameters,
+                         const std::string& prefix, const Stream* stream) {
+    sync_tensor_to_host(linear.weight(), mutable_parameter(parameters, prefix + "weight"), stream);
+    sync_tensor_to_host(linear.bias(), mutable_parameter(parameters, prefix + "bias"), stream);
+}
+
 CudaTensor zeros_like(const std::vector<std::size_t>& shape, const Stream* stream) {
     return CudaTensor(shape, std::vector<float>(
         [&]() { std::size_t count = 1; for (const auto dimension : shape) count *= dimension; return count; }(), 0.0f), stream);
@@ -96,6 +115,14 @@ void CudaSwiGLUExpert::append_parameters(std::vector<CudaTensor*>& parameters) {
     parameters.push_back(&value_.mutable_bias());
     parameters.push_back(&output_.mutable_weight());
     parameters.push_back(&output_.mutable_bias());
+}
+
+void CudaSwiGLUExpert::sync_to_host(std::vector<NamedParameter>& parameters,
+                                    const std::string& prefix,
+                                    const Stream* stream) const {
+    sync_linear_to_host(gate_, parameters, prefix + "gate.", stream);
+    sync_linear_to_host(value_, parameters, prefix + "value.", stream);
+    sync_linear_to_host(output_, parameters, prefix + "output.", stream);
 }
 
 CudaExpertCellBank::CudaExpertCellBank(const ExpertCellBank& bank, const Stream* stream)
@@ -195,6 +222,16 @@ void CudaExpertCellBank::append_parameters(std::vector<CudaTensor*>& parameters)
     for (auto& expert : experts_) expert->append_parameters(parameters);
 }
 
+void CudaExpertCellBank::sync_to_host(std::vector<NamedParameter>& parameters,
+                                      const std::string& prefix,
+                                      const Stream* stream) const {
+    sync_linear_to_host(*router_, parameters, prefix + "router.projection.", stream);
+    for (std::size_t index = 0; index < experts_.size(); ++index) {
+        experts_[index]->sync_to_host(
+            parameters, prefix + "experts." + std::to_string(index) + ".", stream);
+    }
+}
+
 CudaNestedExpertBank::CudaNestedExpertBank(const ExpertCellBank& main_bank,
                                            const Stream* stream,
                                            RoutingMode language_mode)
@@ -279,6 +316,14 @@ void CudaNestedExpertBank::append_parameters(std::vector<CudaTensor*>& parameter
     parameters.push_back(&router_->mutable_bias());
     language_bank_.append_parameters(parameters);
     math_expert_->append_parameters(parameters);
+}
+
+void CudaNestedExpertBank::sync_to_host(std::vector<NamedParameter>& parameters,
+                                        const std::string& prefix,
+                                        const Stream* stream) const {
+    sync_linear_to_host(*router_, parameters, prefix + "router.projection.", stream);
+    language_bank_.sync_to_host(parameters, prefix + "experts.0.", stream);
+    math_expert_->sync_to_host(parameters, prefix + "experts.1.", stream);
 }
 
 } // namespace nism::cuda_runtime

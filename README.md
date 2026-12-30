@@ -44,6 +44,56 @@ The normal CUDA language model training path is implemented and is being validat
 
 The project does **not** claim that the approximately 100M-parameter hierarchical model is training on the GPU yet. That claim will only be made after a real hierarchical CUDA training step has been validated on the RTX 3060.
 
+## Completion dashboard
+
+The percentages below are engineering progress estimates. A component is marked **100%** only when its implementation and its current validation scope are complete. “Implemented” components may still need larger-scale performance work.
+
+### Component completion
+
+| Component | Completion | Current state |
+|---|---:|---|
+| CPU tensor, autograd and modules | 100% | Reference implementation validated by the native test suite |
+| CPU `LanguageModel` training | 100% | Training, batching, checkpoints and optimizer available |
+| CPU hierarchical model | 100% | Main/secondary routing and phase training available |
+| x86-64 CPU target | 100% | Primary development and validation platform |
+| ARM64 target | 0% | Planned future implementation |
+| RISC-V target | 35% | Experimental scalar backend and optional RVV detection |
+| CUDA tensor/runtime foundation | 100% | Device buffers, streams and core tensor operations |
+| CUDA backward primitives | 100% | Analytical tests for matmul, RMSNorm, SwiGLU and attention |
+| CUDA cross-entropy and logits gradient | 100% | Stable mean loss and device gradient |
+| CUDA AdamW | 100% | Persistent moments and parameter updates on device |
+| Normal CUDA `LanguageModel` forward | 100% | CPU/CUDA comparison validated on RTX 3060 |
+| Normal CUDA `LanguageModel::train_step()` | 100% | Full Transformer backward and decreasing-loss smoke test |
+| CUDA bias-gradient reduction | 100% | No temporary host-side reduction remains |
+| CUDA router softmax | 100% | Row-wise routing probabilities tested analytically |
+| Flat CUDA Expert Cell bank | 100% | Top1 routing, SwiGLU experts and GPU recomposition tested |
+| Nested hierarchical CUDA forward | 15% | Building blocks exist; main/language bank integration pending |
+| Nested hierarchical CUDA backward | 0% | Not implemented yet |
+| Tiny hierarchical CUDA training | 0% | Depends on nested forward and backward |
+| RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
+| Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
+| CUDA checkpointing and accumulation | 10% | Existing CPU checkpoint concepts; CUDA state support pending |
+| AMD GPU backend | 0% | Planned after CUDA stabilization |
+| Intel GPU backend | 0% | Future backend |
+| Apple GPU backend | 0% | Future Metal-based backend |
+| Nanobind Python API | 0% | Planned after the C++ API stabilizes |
+
+### Progress toward training milestones
+
+These milestones are intentionally separate because the normal CUDA language model and the hierarchical 100M model have very different remaining work.
+
+| Milestone | Progress | Meaning |
+|---|---:|---|
+| First normal CUDA language model training step | 100% | Implemented and validated on the RTX 3060 |
+| Small normal CUDA training run | 90% | Core works; longer-run stability and performance tuning remain |
+| First flat Expert Cell CUDA forward | 100% | CPU/CUDA bank comparison is implemented and tested |
+| First nested hierarchical CUDA forward | 20% | Router softmax and flat bank are ready; nested composition remains |
+| First tiny hierarchical CUDA training run | 15% | Infrastructure exists, but hierarchical backward is still pending |
+| First useful hierarchical CUDA model | 10% | Requires routing-aware backward, balancing and longer training |
+| Approximately 100M-parameter hierarchical CUDA model | 5% | Requires all hierarchical, memory and scaling phases |
+
+For the immediate objective — **the first hierarchical model that actually trains on CUDA** — the project is approximately **15% complete**. The normal non-hierarchical CUDA training path is already at **100% for its current functional scope**. The approximately 100M-parameter target is a separate, later milestone and is currently estimated at **5%** because the essential hierarchical backward and memory orchestration are still ahead.
+
 ## Current CUDA validation
 
 On the validation computer, run:

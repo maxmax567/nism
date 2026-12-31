@@ -107,6 +107,8 @@ public:
 private:
     std::unique_ptr<CudaLinear> router_;
     std::vector<std::unique_ptr<CudaSwiGLUExpert>> experts_;
+    RoutingMode mode_ = RoutingMode::Top1;
+    CudaTensor last_probabilities_;
     std::vector<std::size_t> last_routes_;
     RoutingMode mode_ = RoutingMode::Top1;
 };

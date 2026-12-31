@@ -6,6 +6,8 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <mutex>
+#include <unordered_set>
 #include <utility>
 
 namespace nism {
@@ -52,9 +54,8 @@ Tensor make_result(std::vector<std::size_t> shape, std::vector<float> data, bool
 void build_topology(
     const std::shared_ptr<Tensor::Impl>& value,
     std::vector<std::shared_ptr<Tensor::Impl>>& order,
-    std::vector<std::shared_ptr<Tensor::Impl>>& visited) {
-    if (!value || std::find(visited.begin(), visited.end(), value) != visited.end()) return;
-    visited.push_back(value);
+    std::unordered_set<std::shared_ptr<Tensor::Impl>>& visited) {
+    if (!value || !visited.insert(value).second) return;
     if (value->node) {
         for (const auto& parent : value->node->parents) build_topology(parent, order, visited);
     }
@@ -119,7 +120,7 @@ void Tensor::backward() {
     require_defined();
     if (numel() != 1) throw std::invalid_argument("Tensor::backward requires a scalar tensor");
     std::vector<std::shared_ptr<Impl>> order;
-    std::vector<std::shared_ptr<Impl>> visited;
+    std::unordered_set<std::shared_ptr<Impl>> visited;
     build_topology(impl_, order, visited);
     for (const auto& node : order) std::fill(node->grad.begin(), node->grad.end(), 0.0f);
     impl_->grad[0] += 1.0f;
@@ -154,7 +155,9 @@ Tensor Tensor::full(std::vector<std::size_t> shape, float value, bool requires_g
     return Tensor(shape, std::vector<float>(shape_numel(shape), value), requires_grad);
 }
 Tensor Tensor::randn(std::vector<std::size_t> shape, float scale, bool requires_grad) {
-    std::mt19937 generator(42);
+    static std::mt19937 generator(42);
+    static std::mutex generator_mutex;
+    std::lock_guard lock(generator_mutex);
     std::normal_distribution<float> distribution(0.0f, scale);
     std::vector<float> data(shape_numel(shape));
     for (auto& value : data) value = distribution(generator);

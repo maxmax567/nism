@@ -11,6 +11,19 @@ int main() {
     experts.push_back(std::make_shared<nism::Linear>(4, 4));
     nism::ExpertCellBank bank(4, std::move(experts));
     bank.set_routing_mode(nism::RoutingMode::Soft);
+    const auto initial_parameters = bank.named_parameters();
+    const nism::Tensor* first_expert_weight = nullptr;
+    const nism::Tensor* second_expert_weight = nullptr;
+    for (const auto& parameter : initial_parameters) {
+        if (parameter.name == "experts.0.weight") first_expert_weight = &parameter.tensor;
+        if (parameter.name == "experts.1.weight") second_expert_weight = &parameter.tensor;
+    }
+    assert(first_expert_weight != nullptr && second_expert_weight != nullptr);
+    bool experts_are_distinct = false;
+    for (std::size_t index = 0; index < first_expert_weight->numel(); ++index)
+        experts_are_distinct = experts_are_distinct ||
+            first_expert_weight->data()[index] != second_expert_weight->data()[index];
+    assert(experts_are_distinct);
 
     nism::Tensor input({6, 4}, {
         1.0f, 0.0f, 0.0f, 0.0f,

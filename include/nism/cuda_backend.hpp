@@ -20,9 +20,31 @@ void batched_matmul(
     const float* a, const float* b, float* c,
     int batch, int rows, int inner, int cols,
     void* stream = nullptr);
+void batched_matmul_reference(
+    const float* a, const float* b, float* c,
+    int batch, int rows, int inner, int cols,
+    void* stream = nullptr);
+// Batched row-major matrix multiplication: C[b,m,n] = A[b,m,k] * B[b,k,n].
+void batched_matmul_batched(
+    const float* a, const float* b, float* c,
+    int batch, int rows, int inner, int cols,
+    void* stream = nullptr);
+void batched_matmul_batched_reference(
+    const float* a, const float* b, float* c,
+    int batch, int rows, int inner, int cols,
+    void* stream = nullptr);
+void batched_attention_scores(
+    const float* query, const float* key, float* scores,
+    int batch, int sequence, int dimension,
+    void* stream = nullptr);
 
 // Backward for C[b,m,n] = A[b,m,k] * B[k,n]. B is shared across batches.
 void batched_matmul_backward(
+    const float* a, const float* b, const float* grad_c,
+    float* grad_a, float* grad_b,
+    int batch, int rows, int inner, int cols,
+    void* stream = nullptr);
+void batched_matmul_backward_reference(
     const float* a, const float* b, const float* grad_c,
     float* grad_a, float* grad_b,
     int batch, int rows, int inner, int cols,

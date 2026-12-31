@@ -96,9 +96,11 @@ void configure_training_phase(nism::HierarchicalLanguageModel& model, const std:
 int main(int argc, char** argv) {
     try {
         const auto options = parse_options(argc, argv);
+        if (options.full)
+            throw std::invalid_argument("--full es la topologia jerarquica antigua, no Nism100M; no se inicia entrenamiento");
         const std::size_t tokenizer_vocabulary = options.full ? 30000 : 512;
         const std::size_t embedding_dimension = options.full ? 512 : 64;
-        const std::size_t language_feedforward = options.full ? 6400 : 128;
+        const std::size_t language_feedforward = options.full ? 3584 : 128;
         const std::size_t layers = options.full ? 8 : 1;
         const std::size_t math_feedforward = options.full ? 4096 : 96;
 

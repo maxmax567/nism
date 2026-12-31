@@ -1,5 +1,13 @@
 CXX ?= g++
-CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
+CXXFLAGS ?= -std=c++20 -O3 -Wall -Wextra -Wpedantic
+NATIVE ?= 0
+OPENMP ?= 0
+ifeq ($(NATIVE),1)
+CXXFLAGS += -march=native
+endif
+ifeq ($(OPENMP),1)
+CXXFLAGS += -fopenmp
+endif
 CPPFLAGS := -Iinclude
 BUILD := build
 IMGUI_DIR := third_party/imgui
@@ -14,6 +22,7 @@ TRAINER_OBJ := $(BUILD)/trainer.o
 RISCV_OBJ := $(BUILD)/riscv_backend.o
 EXPERTS_OBJ := $(BUILD)/experts.o
 HIERARCHICAL_MODEL_OBJ := $(BUILD)/hierarchical_model.o
+EXPERT_CELL_MODEL_OBJ := $(BUILD)/expert_cell_model.o
 CUDA_DISPATCHER_OBJ := $(BUILD)/cuda_dispatcher.o
 CUDA_OPTIMIZER_OBJ := $(BUILD)/cuda_optimizer.o
 CUDA_EXPERTS_OBJ := $(BUILD)/cuda_experts.o
@@ -22,11 +31,12 @@ STUDIO_OBJ := $(BUILD)/studio.o
 STUDIO_UI_OBJ := $(BUILD)/imgui_frontend.o
 STUDIO_EXEC_OBJ := $(BUILD)/execution.o
 CUDA_ARCH ?= sm_86
+CUDA_LIBS ?= -lcublas
 RISCV_CXX ?= riscv64-linux-gnu-g++
 
 .PHONY: all clean test imgui cuda cuda-test riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -49,6 +59,9 @@ $(LANGUAGE_MODEL_OBJ): src/language_model.cpp include/nism/language_model.hpp in
 $(HIERARCHICAL_MODEL_OBJ): src/hierarchical_model.cpp include/nism/hierarchical_model.hpp include/nism/experts.hpp include/nism/language_model.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(EXPERT_CELL_MODEL_OBJ): src/expert_cell_model.cpp include/nism/expert_cell_model.hpp include/nism/experts.hpp include/nism/language_model.hpp | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(CUDA_DISPATCHER_OBJ): src/cuda_dispatcher.cpp include/nism/cuda_dispatcher.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
@@ -64,7 +77,7 @@ $(CUDA_HIERARCHICAL_OBJ): src/cuda_hierarchical_model.cpp include/nism/cuda_hier
 $(DATA_OBJ): src/data.cpp include/nism/data.hpp include/nism/tensor.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(TRAINER_OBJ): src/trainer.cpp include/nism/trainer.hpp include/nism/data.hpp include/nism/language_model.hpp | $(BUILD)
+$(TRAINER_OBJ): src/trainer.cpp include/nism/trainer.hpp include/nism/data.hpp include/nism/language_model.hpp include/nism/training.hpp include/nism/tensor.hpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(RISCV_OBJ): src/riscv_backend.cpp include/nism/riscv_backend.hpp | $(BUILD)
@@ -106,6 +119,9 @@ $(BUILD)/riscv-backend-test: tests/riscv_backend_test.cpp $(RISCV_OBJ) | $(BUILD
 $(BUILD)/experts-test: tests/experts_test.cpp $(EXPERTS_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
+$(BUILD)/expert-cell-model-test: tests/expert_cell_model_test.cpp $(EXPERT_CELL_MODEL_OBJ) $(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
 $(BUILD)/train-linear: examples/train_linear.cpp $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
@@ -142,7 +158,7 @@ $(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OB
 $(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/training-test
@@ -153,6 +169,7 @@ test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/fr
 	$(BUILD)/trainer-test
 	$(BUILD)/riscv-backend-test
 	$(BUILD)/experts-test
+	$(BUILD)/expert-cell-model-test
 	$(BUILD)/nism-studio
 	$(BUILD)/studio-execution-test
 
@@ -171,11 +188,11 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) 
 		$(BUILD)/ternary_matvec.o $(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o \
 		$(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o $(BUILD)/cuda_language_model.o \
 		$(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) \
-		$(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-forward-test
+		$(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_LIBS) -o $(BUILD)/cuda-forward-test
 		$(BUILD)/cuda-forward-test
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_backward_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o $(BUILD)/cuda_tensor.o \
-		$(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) $(TENSOR_OBJ) -o $(BUILD)/cuda-backward-test
+		$(BUILD)/adamw.o $(CUDA_OPTIMIZER_OBJ) $(TENSOR_OBJ) $(CUDA_LIBS) -o $(BUILD)/cuda-backward-test
 	$(BUILD)/cuda-backward-test
 	nvcc -std=c++17 -arch=$(CUDA_ARCH) -Iinclude tests/cuda_expert_test.cpp \
 		$(BUILD)/batched_matmul.o $(BUILD)/batched_norm.o $(BUILD)/cuda_runtime.o \
@@ -183,7 +200,7 @@ cuda-test: cuda $(LANGUAGE_MODEL_OBJ) $(HIERARCHICAL_MODEL_OBJ) $(TRAINING_OBJ) 
 		$(CUDA_EXPERTS_OBJ) $(CUDA_HIERARCHICAL_OBJ) \
 		$(EXPERTS_OBJ) $(LANGUAGE_MODEL_OBJ) \
 		$(HIERARCHICAL_MODEL_OBJ) \
-		$(TRAINING_OBJ) $(TENSOR_OBJ) \
+		$(TRAINING_OBJ) $(TENSOR_OBJ) $(CUDA_LIBS) \
 		-o $(BUILD)/cuda-expert-test
 	$(BUILD)/cuda-expert-test
 

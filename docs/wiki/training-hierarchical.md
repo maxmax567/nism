@@ -1,169 +1,55 @@
-# Preparar el entrenamiento jerárquico
+# Preparar Nism para el modelo de tres Expert Cells
 
-Esta página deja una secuencia reproducible para comenzar con Nism cuando el repositorio esté en el ordenador de entrenamiento.
+## No iniciar entrenamiento todavía
 
-## 1. Actualizar el repositorio
+La instrucción vigente es optimizar antes de entrenar. No ejecutar `train-hierarchical --full` ni ningún `fit` del modelo objetivo: ese perfil todavía crea la arquitectura jerárquica antigua y no la propuesta de tres Expert Cells.
 
-```bash
-git pull origin master
-make clean
-make -j$(nproc)
-make test
-```
+La arquitectura objetivo está descrita en [llm-100m-3-experts.md](llm-100m-3-experts.md). El código añade una referencia CPU `Nism100M` con tres celdas, router MLP y pérdida auxiliar diferenciable. El conteo nominal es 99.274.035 parámetros con vocabulario 30.000.
 
-## 2. Comprobar CUDA
+## Preparar una muestra acotada de datos
+
+El descargador consulta la API pública de filas de Hugging Face y escribe JSONL sin instalar `datasets`. Cada fuente tiene límite positivo; por defecto son 3.000 documentos por fuente.
 
 ```bash
-nvidia-smi
-nvcc --version
+python3 tools/download_training_corpus.py \
+  --output data/nism_training.jsonl \
+  --limit-per-source 3000
 ```
 
-Para una RTX 3060, la arquitectura CUDA habitual es `sm_86`:
+El archivo contiene `text`, `source`, `dataset`, `config` y `group`. Los grupos son `spanish`, `english` y `math`; el entrenador todavía no usa esos campos como objetivos supervisados del router. Si el archivo ya existe, el script exige `--append` o `--overwrite`.
+
+Fuentes configuradas:
+
+- [Wikimedia Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia), `20231101.es`; la tarjeta describe GFDL y CC BY-SA.
+- [FineWeb-Edu](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu), `sample-10BT`; se conservan documentos con `int_score >= 4`; licencia ODC-BY según la tarjeta.
+- [OpenWebMath](https://huggingface.co/datasets/open-web-math/open-web-math), `default`; la tarjeta indica ODC-BY y remite también a términos de Common Crawl.
+
+## Validaciones que no entrenan el modelo
+
+Para compilar y ejecutar únicamente el test pequeño del modelo objetivo:
 
 ```bash
-make cuda CUDA_ARCH=sm_86
+make -j2 build/expert-cell-model-test
+./build/expert-cell-model-test
 ```
 
-La compilación CUDA actual valida kernels y el forward CUDA experimental. El entrenamiento jerárquico completo todavía utiliza la ruta CPU/autograd hasta conectar backward CUDA y el executor de Expert Cells.
-
-## 3. Preparar los datos
-
-Si todavía no existe la muestra local:
+El test hace forward y backward sobre datos sintéticos, verifica la forma del output, el conteo del modelo pequeño y el gradiente del router; no aplica pasos del optimizador ni actualiza parámetros. Para una comprobación de sintaxis del descargador:
 
 ```bash
-python3 tools/download_hf_wikipedia_es.py
+python3 -m py_compile tools/download_training_corpus.py
+python3 tools/download_training_corpus.py --list-sources
 ```
 
-Debe aparecer:
+La suite completa incluye tests de entrenamiento sintético de otros modelos; no hace falta ejecutarla para esta validación mientras la orden de no entrenar siga vigente.
 
-```text
-data/wikipedia_es_5000.jsonl
-```
+## Bloqueos antes de una primera corrida
 
-El dataset no se sube al repositorio porque `data/*.jsonl` está excluido por `.gitignore`.
+1. Portar y validar en CUDA RoPE, que ya está implementado en la referencia CPU sin añadir parámetros.
+2. Portar `Nism100M` a CUDA y obtener equivalencia CPU/CUDA. En este entorno no hay `nvcc` ni GPU.
+3. Portar a CUDA el dispatch top-1 compacto con capacity 1,25 y fallback al siguiente experto disponible; la referencia CPU ya aplica esta regla y registra los fallbacks.
+4. Conectar la pérdida auxiliar del router y los estados de AdamW/checkpoints al runner CUDA completo.
+5. Verificar uso de VRAM, estabilidad numérica y throughput en una RTX 3060 de 12 GB antes de estimar duración.
+6. Implementar y probar los contratos/intercambio de paquetes `.nixprt` para cada Expert Cell.
+7. Decidir cómo aprovechar `group` para entrenamiento por especialidad, con validación separada por idioma y matemáticas.
 
-## 4. Smoke test tiny
-
-Antes de reservar memoria para el modelo grande:
-
-```bash
-./build/train-hierarchical \
-  --tiny \
-  --articles=32 \
-  --steps=10 \
-  --sequence=32 \
-  --batch=2
-```
-
-Se espera una pérdida finita, pasos mayores que cero y una línea `main_routes` con tokens en las dos ramas principales.
-
-## 5. Perfil de depuración más grande
-
-```bash
-./build/train-hierarchical \
-  --tiny \
-  --articles=256 \
-  --steps=100 \
-  --sequence=64 \
-  --batch=2
-```
-
-Este perfil sirve para medir estabilidad del routing, pérdida, tiempo por paso y consumo de RAM antes de iniciar el modelo completo.
-
-## 6. Perfil full-100M
-
-El ejecutable tiene una configuración `--full` con:
-
-```text
-vocabulary:                 30.000
-embedding/hidden:           512
-shared transformer blocks:  8
-language Expert Cells:      SwiGLU hidden 6.400
-math Expert Cell:           SwiGLU hidden 4.096
-```
-
-Lanzamiento conservador inicial:
-
-```bash
-./build/train-hierarchical \
-  --full \
-  --articles=256 \
-  --steps=1 \
-  --sequence=64 \
-  --batch=1
-```
-
-Este primer paso no es todavía el entrenamiento CUDA final; sirve para verificar que el modelo de la escala objetivo puede construirse y ejecutar un paso en la máquina. Si la memoria o el tiempo son excesivos, volver a `--tiny` y reducir longitud/batch.
-
-Después se puede probar:
-
-```bash
-./build/train-hierarchical \
-  --full \
-  --articles=5000 \
-  --steps=100 \
-  --sequence=256 \
-  --batch=1
-```
-
-## 7. Opciones disponibles
-
-```text
---tiny                 configuración pequeña de validación
---full                 configuración de aproximadamente 100M
---steps=N              número máximo de pasos
---articles=N           artículos leídos del JSONL
---sequence=N           longitud de secuencia del BatchLoader
---batch=N              microbatch
---data=PATH            ruta alternativa al JSONL
-```
-
-Ejemplo con otro archivo:
-
-```bash
-./build/train-hierarchical --tiny --data=data/custom.jsonl --steps=20
-```
-
-## 8. Qué medir al llegar
-
-Guardar estos datos de cada prueba:
-
-```text
-pérdida inicial y final
-tiempo por paso
-RAM utilizada
-VRAM utilizada
-main_routes
-uso de language_bank
-uso de math Expert Cell
-```
-
-Comandos útiles:
-
-```bash
-/usr/bin/time -v ./build/train-hierarchical --tiny --steps=20
-watch -n 1 nvidia-smi
-```
-
-## 9. Interpretación del routing
-
-`main_routes` muestra el número acumulado de tokens que han recibido las dos ramas del router principal:
-
-```text
-main_routes= 1200 980
-```
-
-Una rama que recibe cero tokens indica un problema de inicialización, datos o router. Una distribución muy desequilibrada debe analizarse junto a `load_balance_loss()` antes de cambiar agresivamente la arquitectura.
-
-## 10. Limitación actual
-
-El modelo jerárquico se entrena actualmente mediante Tensor CPU/autograd. El dispatcher CUDA ya puede crear un plan de grupos CPU/CUDA basado en rutas, bytes y umbrales, pero todavía falta conectar ese plan con:
-
-- pesos CUDA de cada Expert Cell;
-- streams y eventos;
-- kernels de las celdas;
-- backward CUDA;
-- estados de AdamW en GPU/RAM;
-- caché LRU física por bytes.
-
-Por eso el primer objetivo al llegar es validar el pipeline y obtener métricas de referencia. No se debe asumir todavía que `--full` esté ejecutando el modelo en la RTX 3060 aunque CUDA esté instalado.
+Como referencia de escala, extrapolar 20 tokens por parámetro sugiere cerca de 2,0B tokens para un modelo de este tamaño; es una regla aproximada, no un criterio de calidad. No se debe convertir en una estimación de días hasta medir tokens/segundo en la GPU objetivo.

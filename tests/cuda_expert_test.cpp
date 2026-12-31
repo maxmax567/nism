@@ -203,6 +203,30 @@ int main() {
     assert(std::isfinite(micro_first) && std::isfinite(micro_last));
     assert(micro_last <= micro_first);
 
+    const nism::Tensor uneven_tokens({3, 4}, {
+        0.0f, 1.0f, 2.0f, 3.0f,
+        4.0f, 5.0f, 6.0f, 7.0f,
+        8.0f, 9.0f, 10.0f, 11.0f,
+    });
+    const nism::Tensor first_two_tokens({2, 4}, {
+        0.0f, 1.0f, 2.0f, 3.0f,
+        4.0f, 5.0f, 6.0f, 7.0f,
+    });
+    const nism::Tensor last_token_row({1, 4}, {8.0f, 9.0f, 10.0f, 11.0f});
+    const auto mean_loss = [&](const nism::Tensor& tokens) {
+        const auto logits = cuda_trainable.forward(tokens);
+        nism::cuda_runtime::CudaTensor targets(
+            {tokens.shape()[0], tokens.shape()[1]}, tokens.data());
+        nism::cuda_runtime::CudaTensor logits_gradient;
+        return nism::cuda_runtime::cross_entropy_backward(
+            logits, targets, logits_gradient);
+    };
+    const float expected_uneven_loss =
+        (2.0f * mean_loss(first_two_tokens) + mean_loss(last_token_row)) / 3.0f;
+    const float actual_uneven_loss =
+        cuda_trainable.train_step_microbatched(uneven_tokens, uneven_tokens, 2);
+    assert(std::abs(actual_uneven_loss - expected_uneven_loss) < 1e-5f);
+
     cuda_trainable.sync_to_host(trainable);
     const auto synced_cpu_logits = trainable.forward_batched(train_tokens);
     const auto synced_gpu_logits = cuda_trainable.forward(train_tokens);

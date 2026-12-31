@@ -1,5 +1,7 @@
 # HierarchicalLanguageModel y dispatcher CUDA
 
+> **Nota:** esta API documenta la topología jerárquica anterior. No es la arquitectura objetivo de tres Expert Cells de [Nism100M](llm-100m-3-experts.md), y su ejemplo F=3584 no debe usarse como el perfil acordado. No iniciar entrenamiento hasta cerrar la optimización CUDA y los bloqueos de la guía de preparación.
+
 ## Modelo jerárquico
 
 `HierarchicalLanguageModel` es el primer modelo de lenguaje de Nism que compone Expert Cell Banks de forma anidada:
@@ -26,7 +28,7 @@ El banco principal decide entre lenguaje y matemáticas. Cuando decide lenguaje,
 nism::HierarchicalLanguageModel model(
     30000,  // vocabulary size
     512,    // embedding dimension
-    6400,   // language Expert Cell hidden dimension
+    3584,   // hidden de la topología jerárquica antigua; no es el perfil objetivo
     8,      // shared transformer blocks
     4096    // mathematics Expert Cell hidden dimension
 );

@@ -1,5 +1,6 @@
 #include "nism/experts.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <memory>
@@ -63,5 +64,23 @@ int main() {
     float input_gradient = 0.0f;
     for (const auto value : input.grad()) input_gradient += std::abs(value);
     assert(input_gradient > 0.0f);
+
+    auto parameters = bank.named_parameters();
+    for (auto& parameter : parameters) {
+        if (parameter.name == "router.projection.weight")
+            std::fill(parameter.tensor.data().begin(), parameter.tensor.data().end(), 0.0f);
+        if (parameter.name == "router.projection.bias") {
+            parameter.tensor.data()[0] = 3.0f;
+            parameter.tensor.data()[1] = 0.0f;
+            parameter.tensor.data()[2] = -1.0f;
+        }
+    }
+    bank.set_capacity_factor(1.25f);
+    const auto fallback_output = bank.forward(input);
+    assert(fallback_output.shape() == input.shape());
+    assert(bank.last_capacity() == 3);
+    assert(bank.last_fallback_tokens() == 3);
+    const auto fallback_counts = bank.token_counts();
+    assert(fallback_counts[0] == 3 && fallback_counts[1] == 3 && fallback_counts[2] == 0);
     return 0;
 }

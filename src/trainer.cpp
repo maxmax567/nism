@@ -9,12 +9,13 @@ namespace nism {
 
 Trainer::Trainer(Module& model, AdamW& optimizer, TrainConfig config) : model_(model), optimizer_(optimizer), config_(std::move(config)) {}
 
-Tensor Trainer::batch_loss(const LanguageBatch& batch) {
-    if (auto* language_model = dynamic_cast<LanguageModel*>(&model_)) {
-        Tensor inputs(batch.inputs.shape(), batch.inputs.data());
-        Tensor targets(batch.targets.shape(), batch.targets.data());
-        Tensor mask(batch.attention_mask.shape(), batch.attention_mask.data());
-        return batched_masked_cross_entropy(language_model->forward_batched(inputs), targets, mask);
+Tensor Trainer::batch_loss(const LanguageBatch& batch, bool include_auxiliary_loss) {
+    if (model_.supports_batched_forward()) {
+        auto loss = batched_masked_cross_entropy(
+            model_.forward_batched(batch.inputs), batch.targets, batch.attention_mask);
+        if (include_auxiliary_loss && config_.auxiliary_loss_weight != 0.0f)
+            loss = loss + model_.auxiliary_loss() * config_.auxiliary_loss_weight;
+        return loss;
     }
     Tensor total;
     for (std::size_t row = 0; row < batch.lengths.size(); ++row) {
@@ -24,6 +25,8 @@ Tensor Trainer::batch_loss(const LanguageBatch& batch) {
         for (std::size_t t = 0; t < length; ++t) { input_values[t] = batch.inputs.data()[row * batch.inputs.shape()[1] + t]; target_values[t] = batch.targets.data()[row * batch.targets.shape()[1] + t]; }
         const Tensor inputs({length}, std::move(input_values)); const Tensor targets({length}, std::move(target_values)); const Tensor mask({length}, std::move(mask_values));
         auto loss = masked_cross_entropy(model_.forward(inputs), targets, mask);
+        if (include_auxiliary_loss && config_.auxiliary_loss_weight != 0.0f)
+            loss = loss + model_.auxiliary_loss() * config_.auxiliary_loss_weight;
         total = total.defined() ? total + loss : loss;
     }
     return total.defined() ? total * (1.0f / static_cast<float>(batch.lengths.size())) : Tensor::scalar(0.0f);
@@ -62,7 +65,7 @@ TrainStats Trainer::fit(BatchLoader& loader) {
                 stats.mean_loss = stats.steps == 0 ? 0.0f : total_loss / static_cast<float>(stats.steps);
                 return stats;
             }
-            auto batch = loader.next(); auto loss = batch_loss(batch); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
+            auto batch = loader.next(); auto loss = batch_loss(batch, true); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
             loss.backward(accumulated != 0);
             ++accumulated;
             if (accumulated == config_.gradient_accumulation_steps) apply_accumulated();
@@ -76,7 +79,7 @@ TrainStats Trainer::fit(BatchLoader& loader) {
 
 float Trainer::evaluate(BatchLoader& loader) {
     loader.reset(); float total = 0.0f; std::size_t count = 0;
-    while (loader.has_next()) { auto batch = loader.next(); auto loss = batch_loss(batch); total += loss.item(); ++count; }
+    while (loader.has_next()) { auto batch = loader.next(); auto loss = batch_loss(batch, false); total += loss.item(); ++count; }
     return count == 0 ? 0.0f : total / static_cast<float>(count);
 }
 

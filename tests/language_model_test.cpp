@@ -5,6 +5,17 @@
 int main() {
     const nism::Tensor tokens({4}, {0.0f, 1.0f, 2.0f, 0.0f});
     const nism::Tensor targets({4}, {1.0f, 2.0f, 0.0f, 1.0f});
+    nism::Embedding lookup(3, 2);
+    const auto looked_up = lookup.forward(nism::Tensor({3}, {0.0f, 1.0f, 0.0f}));
+    assert(looked_up.shape() == std::vector<std::size_t>({3, 2}));
+    assert(looked_up.data()[0] == lookup.weight().data()[0]);
+    assert(looked_up.data()[1] == lookup.weight().data()[1]);
+    assert(looked_up.data()[4] == lookup.weight().data()[0]);
+    auto lookup_loss = nism::mean_squared_error(looked_up, nism::Tensor::zeros({3, 2}));
+    lookup_loss.backward();
+    assert(std::isfinite(lookup_loss.item()));
+    assert(lookup.weight().grad()[0] != 0.0f);
+
     nism::LanguageModel model(3, 8, 16, 1);
     assert(model.named_parameters().size() > 0);
     const auto initial_logits = model.forward(tokens);

@@ -152,7 +152,7 @@ float CudaHierarchicalLanguageModel::train_step_microbatched(
             Tensor({count, sequence}, std::move(input_values)),
             Tensor({count, sequence}, std::move(target_values)),
             &accumulated_gradients, static_cast<float>(count) / static_cast<float>(batch),
-            false, stream);
+            false, stream) * static_cast<float>(count) / static_cast<float>(batch);
         ++microbatches;
     }
     if (microbatches == 0) throw std::invalid_argument("nism cuda: empty microbatch input");
@@ -162,7 +162,7 @@ float CudaHierarchicalLanguageModel::train_step_microbatched(
         gradients.push_back(&gradient);
     }
     optimizer_->step(gradients, stream);
-    return total_loss / static_cast<float>(microbatches);
+    return total_loss;
 }
 
 float CudaHierarchicalLanguageModel::train_step_single(

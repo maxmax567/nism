@@ -15,6 +15,7 @@ struct TrainConfig {
     std::size_t log_every = 10;
     std::size_t checkpoint_every = 0;
     std::size_t gradient_accumulation_steps = 1;
+    float auxiliary_loss_weight = 0.01f;
     std::string checkpoint_prefix = "build/nism-checkpoint";
 };
 
@@ -31,7 +32,7 @@ public:
     float evaluate(BatchLoader& loader);
 
 private:
-    Tensor batch_loss(const LanguageBatch& batch);
+    Tensor batch_loss(const LanguageBatch& batch, bool include_auxiliary_loss);
     void clip_gradients();
     void scale_gradients(float scale);
     Module& model_;

@@ -1,6 +1,8 @@
-# LLM de 100M con tres Expert Cells de 20M
+# Diseño objetivo: LLM de 100M con tres Expert Cells de 20M
 
-Esta configuración sirve como primer modelo heterogéneo para probar entrenamiento desde cero, routing e intercambio de expertos. El tamaño total es aproximado porque los metadatos, estados del optimizador y padding de cuantización no forman parte de la cuenta de parámetros.
+Esta es la arquitectura objetivo acordada para el primer modelo heterogéneo de Nism: routing top-1 entre tres Expert Cells con atención, embedding y language head compartidos. El objetivo es aproximadamente 100M de parámetros; los metadatos, estados del optimizador y padding de cuantización no forman parte de la cuenta.
+
+> **Estado:** el perfil `--full` de `train-hierarchical` sigue usando la topología jerárquica antigua y ahora se rechaza para evitar entrenar el modelo equivocado. La referencia CPU `Nism100M` incorpora RoPE (sin parámetros extra), el router MLP, capacity top-1 de 1,25 y fallback al siguiente experto disponible. Antes de entrenar faltan los ports y validación CUDA, dispatch optimizado, runner CUDA completo y pruebas de memoria/throughput en la RTX 3060.
 
 ## Presupuesto de parámetros
 
@@ -8,12 +10,14 @@ Esta configuración sirve como primer modelo heterogéneo para probar entrenamie
 |---|---|---:|
 | Embedding | vocabulario de 30.000, dimensión 512 | 15,36M |
 | Atención compartida | 8 bloques, Q/K/V/O de 512 | 8,41M |
-| Router | MLP 512 → 2.048 → 3 | 2,11M |
+| Router | MLP 512 → 2.048 → 3, ReLU y bias | 1,06M |
 | Expert Cell 0 | 2 subcapas SwiGLU, hidden 6.400 | 19,70M |
 | Expert Cell 1 | 2 subcapas SwiGLU, hidden 6.400 | 19,70M |
 | Expert Cell 2 | 2 subcapas SwiGLU, hidden 6.400 | 19,70M |
-| Language head | salida 512 → 30.000, no compartida | 15,36M |
-| **Total** | | **aprox. 100,3M** |
+| Language head | salida 512 → 30.000, con bias y compartida por las celdas | 15,39M |
+| **Total** | | **aprox. 99,27M** |
+
+El conteo exacto con las capas `Linear` actuales es 99.274.035 parámetros: embedding 15.360.000; ocho atenciones Q/K/V/O 8.404.992; router 1.056.771; tres celdas 19.687.424 cada una; y language head 15.390.000. La cifra anterior de 2,11M para el router duplicaba por error el conteo de `512 → 2.048 → 3`.
 
 Cada Expert Cell contiene dos subcapas SwiGLU. La atención, el embedding y la cabeza de vocabulario son compartidos por los tres expertos. El router elige un experto por token.
 
@@ -39,7 +43,7 @@ No conviertas un experto a ternario antes de tener un baseline denso. Primero mi
 
 Usa top-1 routing durante el primer prototipo. El router produce tres logits por token. Aplica softmax y envía cada token al experto con mayor probabilidad.
 
-Añade una pérdida auxiliar de balance para evitar que todos los tokens caigan en una sola Expert Cell. El primer valor de prueba puede ser:
+Añade una pérdida auxiliar diferenciable de balance para evitar que todos los tokens caigan en una sola Expert Cell. El forward CPU ya conserva las probabilidades del router y permite propagar este gradiente. El primer valor de prueba puede ser:
 
 ```text
 router_loss_weight = 0,01
@@ -47,7 +51,7 @@ capacity_factor = 1,25
 route = top_1
 ```
 
-Si un experto supera su capacidad de batch, envía los tokens sobrantes al segundo experto durante el entrenamiento. Registra la fracción de tokens descartados y la distribución de carga por experto.
+La implementación CPU calcula `capacity = ceil(capacity_factor × tokens / expertos)`. Si un experto está lleno, cada token busca el experto disponible con mayor probabilidad y registra el fallback; el dispatch CUDA equivalente aún está pendiente.
 
 ## Datos y tokenizer
 
@@ -144,4 +148,4 @@ El prototipo se considera listo cuando:
 - el forward CPU y CUDA producen logits con una diferencia numérica acotada;
 - la variante cuantizada conserva una calidad aceptable frente a FP16.
 
-`ExpertRouter` y `ExpertCellBank` ya están disponibles en `include/nism/experts.hpp`. `ExpertCellBank` acepta módulos compatibles con forma `[tokens, hidden]`, conserva el grafo de autograd de los expertos y expone `last_routes()`, `token_counts()` y `load_balance_loss()`. El Trainer todavía necesita una integración específica para sumar la pérdida auxiliar del router al objetivo principal.
+`Nism100M`, `ExpertCell` y el banco Top-1 viven en `include/nism/expert_cell_model.hpp` y `include/nism/experts.hpp`. La pérdida auxiliar de balance conserva gradiente hacia el MLP router y el Trainer puede sumarla al objetivo de entrenamiento. El test de arquitectura verifica el conteo nominal de 99.274.035 sin crear el modelo completo; todavía no se ejecuta ningún entrenamiento.

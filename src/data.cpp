@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -58,8 +59,65 @@ LanguageBatch make_language_batch(const std::vector<std::vector<std::uint32_t>>&
     for (std::size_t b = 0; b < sequences.size(); ++b) { const auto length = std::min(width, sequences[b].size() > 0 ? sequences[b].size() - 1 : 0); lengths.push_back(length); for (std::size_t t = 0; t < length; ++t) { inputs[b * width + t] = static_cast<float>(sequences[b][t]); targets[b * width + t] = static_cast<float>(sequences[b][t + 1]); mask[b * width + t] = 1.0f; } }
     return {Tensor({sequences.size(), width}, std::move(inputs)), Tensor({sequences.size(), width}, std::move(targets)), Tensor({sequences.size(), width}, std::move(mask)), std::move(lengths)};
 }
-BatchLoader::BatchLoader(std::vector<std::vector<std::uint32_t>> sequences, std::size_t batch_size, std::size_t sequence_length, std::size_t pad_id) : sequences_(std::move(sequences)), batch_size_(batch_size), sequence_length_(sequence_length), pad_id_(pad_id) { if (batch_size == 0 || sequence_length < 2) throw std::invalid_argument("BatchLoader: invalid dimensions"); }
-LanguageBatch BatchLoader::next() { if (!has_next()) throw std::out_of_range("BatchLoader: no more batches"); const auto end = std::min(sequences_.size(), cursor_ + batch_size_); std::vector<std::vector<std::uint32_t>> chunk; for (; cursor_ < end; ++cursor_) { auto sequence = sequences_[cursor_]; if (sequence.size() > sequence_length_ + 1) sequence.resize(sequence_length_ + 1); chunk.push_back(std::move(sequence)); } return make_language_batch(chunk, pad_id_); }
+BatchLoader::BatchLoader(std::vector<std::vector<std::uint32_t>> sequences, std::size_t batch_size,
+                         std::size_t sequence_length, std::size_t pad_id)
+    : sequences_(std::move(sequences)), batch_size_(batch_size), sequence_length_(sequence_length), pad_id_(pad_id) {
+    if (batch_size == 0 || sequence_length < 2)
+        throw std::invalid_argument("BatchLoader: invalid dimensions");
+    std::size_t token_count = 0;
+    for (const auto& sequence : sequences_) {
+        if (sequence.size() > std::numeric_limits<std::size_t>::max() - token_count)
+            throw std::length_error("BatchLoader: corpus is too large");
+        token_count += sequence.size();
+    }
+    target_count_ = token_count > 0 ? token_count - 1 : 0;
+    reset();
+}
+
+void BatchLoader::reset() noexcept {
+    cursor_ = 0;
+    sequence_index_ = 0;
+    token_index_ = 0;
+    while (sequence_index_ < sequences_.size() && sequences_[sequence_index_].empty()) ++sequence_index_;
+}
+
+void BatchLoader::advance_token() noexcept {
+    if (sequence_index_ >= sequences_.size()) return;
+    ++token_index_;
+    while (sequence_index_ < sequences_.size() && token_index_ >= sequences_[sequence_index_].size()) {
+        ++sequence_index_;
+        token_index_ = 0;
+    }
+    while (sequence_index_ < sequences_.size() && sequences_[sequence_index_].empty()) ++sequence_index_;
+}
+
+LanguageBatch BatchLoader::next() {
+    if (!has_next()) throw std::out_of_range("BatchLoader: no more batches");
+    const auto remaining = target_count_ - cursor_;
+    const auto windows_remaining = 1 + (remaining - 1) / sequence_length_;
+    const auto rows = std::min(batch_size_, windows_remaining);
+    std::vector<std::size_t> lengths(rows);
+    std::size_t width = 0;
+    for (std::size_t row = 0; row < rows; ++row) {
+        const auto start = cursor_ + row * sequence_length_;
+        lengths[row] = std::min(sequence_length_, target_count_ - start);
+        width = std::max(width, lengths[row]);
+    }
+    std::vector<float> inputs(rows * width, static_cast<float>(pad_id_));
+    std::vector<float> targets(inputs.size(), static_cast<float>(pad_id_));
+    std::vector<float> mask(inputs.size(), 0.0f);
+    for (std::size_t row = 0; row < rows; ++row) {
+        for (std::size_t token = 0; token < lengths[row]; ++token) {
+            inputs[row * width + token] = static_cast<float>(sequences_[sequence_index_][token_index_]);
+            advance_token();
+            targets[row * width + token] = static_cast<float>(sequences_[sequence_index_][token_index_]);
+            mask[row * width + token] = 1.0f;
+            ++cursor_;
+        }
+    }
+    return {Tensor({rows, width}, std::move(inputs)), Tensor({rows, width}, std::move(targets)),
+            Tensor({rows, width}, std::move(mask)), std::move(lengths)};
+}
 
 void HuggingFaceTextStream::for_each(const Callback& callback) const { const std::string command = "curl --fail --silent --show-error --location '" + url_ + "'"; FILE* pipe = popen(command.c_str(), "r"); if (!pipe) throw std::runtime_error("HuggingFaceTextStream: curl failed to start"); char buffer[8192]; std::string line; while (fgets(buffer, sizeof(buffer), pipe)) { line += buffer; if (!line.empty() && line.back() == '\n') { line.pop_back(); const auto text = json_text(line); if (!text.empty() && !callback(text)) break; line.clear(); } } const int status = pclose(pipe); if (status != 0) throw std::runtime_error("HuggingFaceTextStream: curl returned an error"); }
 std::string HuggingFaceTextStream::rows_url(const std::string& dataset, const std::string& config, const std::string& split, std::size_t offset, std::size_t length) { return "https://datasets-server.huggingface.co/rows?dataset=" + dataset + "&config=" + config + "&split=" + split + "&offset=" + std::to_string(offset) + "&length=" + std::to_string(length); }

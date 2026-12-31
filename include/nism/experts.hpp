@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,7 +55,8 @@ private:
 
 class ExpertRouter final : public Module {
 public:
-    ExpertRouter(std::size_t input_dimension, std::size_t expert_count);
+    ExpertRouter(std::size_t input_dimension, std::size_t expert_count,
+                 std::size_t hidden_dimension = 0);
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
     [[nodiscard]] Tensor probabilities(const Tensor& input) const;
     [[nodiscard]] std::vector<std::size_t> route(const Tensor& input) const;
@@ -62,20 +64,27 @@ public:
     [[nodiscard]] std::size_t expert_count() const noexcept { return expert_count_; }
 
 private:
-    Linear projection_;
+    std::optional<Linear> projection_;
+    std::optional<Linear> hidden_projection_;
+    std::optional<Linear> output_projection_;
     std::size_t expert_count_;
 };
 
 class ExpertCellBank final : public Module {
 public:
     ExpertCellBank(std::size_t input_dimension,
-                   std::vector<std::shared_ptr<Module>> experts);
+                   std::vector<std::shared_ptr<Module>> experts,
+                   std::size_t router_hidden_dimension = 0);
 
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
 
     void set_routing_mode(RoutingMode mode) noexcept { mode_ = mode; }
     [[nodiscard]] RoutingMode routing_mode() const noexcept { return mode_; }
+    void set_capacity_factor(float factor);
+    [[nodiscard]] float capacity_factor() const noexcept { return capacity_factor_; }
+    [[nodiscard]] std::size_t last_capacity() const noexcept { return last_capacity_; }
+    [[nodiscard]] std::size_t last_fallback_tokens() const noexcept { return last_fallback_tokens_; }
     [[nodiscard]] const std::vector<std::size_t>& last_routes() const noexcept { return last_routes_; }
     [[nodiscard]] std::vector<std::size_t> token_counts() const;
     [[nodiscard]] Tensor load_balance_loss() const;
@@ -91,9 +100,12 @@ private:
     ExpertRouter router_;
     std::vector<std::shared_ptr<Module>> experts_;
     RoutingMode mode_ = RoutingMode::Soft;
+    float capacity_factor_ = 1.25f;
     mutable std::vector<std::size_t> last_routes_;
-    mutable std::vector<float> last_probabilities_;
+    mutable Tensor last_probabilities_;
     mutable ExpertPlacementPolicy placement_;
+    mutable std::size_t last_capacity_ = 0;
+    mutable std::size_t last_fallback_tokens_ = 0;
 };
 
 } // namespace nism

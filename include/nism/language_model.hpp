@@ -45,7 +45,7 @@ private:
 
 class CausalSelfAttention final : public Module {
 public:
-    CausalSelfAttention(std::size_t embedding_dimension, std::size_t head_dimension);
+    CausalSelfAttention(std::size_t embedding_dimension, std::size_t head_dimension, bool use_rotary = false);
     [[nodiscard]] Tensor forward(const Tensor& input) const override;
     [[nodiscard]] Tensor forward_batched(const Tensor& input) const;
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;
@@ -55,6 +55,7 @@ private:
     Linear value_;
     Linear output_;
     float scale_;
+    bool use_rotary_;
 };
 
 class TransformerBlock final : public Module {
@@ -75,7 +76,8 @@ public:
     LanguageModel(std::size_t vocabulary_size, std::size_t embedding_dimension,
                   std::size_t feedforward_dimension, std::size_t layers = 1);
     [[nodiscard]] Tensor forward(const Tensor& token_ids) const override;
-    [[nodiscard]] Tensor forward_batched(const Tensor& token_ids) const;
+    [[nodiscard]] bool supports_batched_forward() const noexcept override { return true; }
+    [[nodiscard]] Tensor forward_batched(const Tensor& token_ids) const override;
     [[nodiscard]] std::vector<Tensor> forward_batch(const Tensor& token_ids) const;
     [[nodiscard]] Tensor logits(const Tensor& token_ids) const { return forward(token_ids); }
     [[nodiscard]] std::vector<NamedParameter> named_parameters() const override;

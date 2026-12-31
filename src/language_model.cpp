@@ -12,9 +12,7 @@ Tensor batched_linear(const Tensor& input, const Linear& layer) {
 }
 Tensor batched_embedding(const Tensor& token_ids, const Embedding& embedding) {
     if (token_ids.shape().size() != 2) throw std::invalid_argument("LanguageModel::forward_batched: expected [batch, sequence]");
-    const auto batch = token_ids.shape()[0]; const auto sequence = token_ids.shape()[1]; const auto vocabulary = embedding.weight().shape()[0]; std::vector<float> one_hot(batch * sequence * vocabulary, 0.0f);
-    for (std::size_t b = 0; b < batch; ++b) for (std::size_t t = 0; t < sequence; ++t) { const auto token = static_cast<std::size_t>(token_ids.data()[b * sequence + t]); if (token >= vocabulary) throw std::invalid_argument("Embedding: token out of vocabulary"); one_hot[(b * sequence + t) * vocabulary + token] = 1.0f; }
-    return batched_matmul(Tensor({batch, sequence, vocabulary}, std::move(one_hot)), embedding.weight());
+    return embedding_lookup(token_ids, embedding.weight());
 }
 }
 
@@ -24,13 +22,8 @@ Embedding::Embedding(std::size_t vocabulary_size, std::size_t embedding_dimensio
 }
 Tensor Embedding::forward(const Tensor& token_ids) const {
     if (token_ids.shape().size() != 1) throw std::invalid_argument("Embedding: expected a 1D token tensor");
-    std::vector<float> one_hot(token_ids.numel() * vocabulary_size_, 0.0f);
-    for (std::size_t i = 0; i < token_ids.numel(); ++i) {
-        const auto token = static_cast<std::size_t>(token_ids.data()[i]);
-        if (token >= vocabulary_size_) throw std::invalid_argument("Embedding: token out of vocabulary");
-        one_hot[i * vocabulary_size_ + token] = 1.0f;
-    }
-    return matmul(Tensor({token_ids.numel(), vocabulary_size_}, std::move(one_hot)), weight_);
+    if (weight_.shape()[0] != vocabulary_size_) throw std::logic_error("Embedding: corrupted vocabulary dimension");
+    return embedding_lookup(token_ids, weight_);
 }
 std::vector<NamedParameter> Embedding::named_parameters() const { return {{"weight", weight_}}; }
 
@@ -41,10 +34,13 @@ Tensor GELU::forward(const Tensor& input) const {
 SwiGLU::SwiGLU(std::size_t input_dimension, std::size_t hidden_dimension)
     : gate_(input_dimension, hidden_dimension), value_(input_dimension, hidden_dimension), output_(hidden_dimension, input_dimension) {}
 Tensor SwiGLU::forward(const Tensor& input) const {
-    return output_.forward(gate_.forward(input) * sigmoid(value_.forward(input)));
+    const auto gate = gate_.forward(input);
+    return output_.forward((gate * sigmoid(gate)) * value_.forward(input));
 }
 Tensor SwiGLU::forward_batched(const Tensor& input) const {
-    return batched_linear(batched_linear(input, gate_) * sigmoid(batched_linear(input, value_)), output_);
+    const auto gate = batched_linear(input, gate_);
+    const auto value = batched_linear(input, value_);
+    return batched_linear((gate * sigmoid(gate)) * value, output_);
 }
 std::vector<NamedParameter> SwiGLU::named_parameters() const {
     std::vector<NamedParameter> result;
@@ -54,24 +50,27 @@ std::vector<NamedParameter> SwiGLU::named_parameters() const {
     return result;
 }
 
-CausalSelfAttention::CausalSelfAttention(std::size_t embedding_dimension, std::size_t head_dimension)
-    : query_(embedding_dimension, head_dimension), key_(embedding_dimension, head_dimension), value_(embedding_dimension, head_dimension), output_(head_dimension, embedding_dimension), scale_(1.0f / std::sqrt(static_cast<float>(head_dimension))) {}
+CausalSelfAttention::CausalSelfAttention(std::size_t embedding_dimension, std::size_t head_dimension, bool use_rotary)
+    : query_(embedding_dimension, head_dimension), key_(embedding_dimension, head_dimension), value_(embedding_dimension, head_dimension), output_(head_dimension, embedding_dimension), scale_(1.0f / std::sqrt(static_cast<float>(head_dimension))), use_rotary_(use_rotary) {}
 Tensor CausalSelfAttention::forward(const Tensor& input) const {
     if (input.shape().size() != 2) throw std::invalid_argument("CausalSelfAttention: expected [sequence, embedding]");
-    const auto sequence = input.shape()[0];
-    auto scores = matmul(query_.forward(input), transpose_2d(key_.forward(input))) * scale_;
-    auto mask = Tensor::full({sequence, sequence}, 0.0f);
-    for (std::size_t i = 0; i < sequence; ++i) for (std::size_t j = i + 1; j < sequence; ++j) mask.data()[i * sequence + j] = -1.0e9f;
-    return output_.forward(matmul(softmax_rows(scores + mask), value_.forward(input)));
+    auto query = query_.forward(input);
+    auto key = key_.forward(input);
+    if (use_rotary_) {
+        query = rotary_position_embedding(query);
+        key = rotary_position_embedding(key);
+    }
+    return output_.forward(causal_attention(query, key, value_.forward(input), scale_));
 }
 Tensor CausalSelfAttention::forward_batched(const Tensor& input) const {
     if (input.shape().size() != 3) throw std::invalid_argument("CausalSelfAttention::forward_batched: expected [batch, sequence, embedding]");
-    const auto batch = input.shape()[0]; const auto sequence = input.shape()[1];
-    auto scores = batched_matmul(batched_linear(input, query_), batched_transpose_2d(batched_linear(input, key_))) * scale_;
-    std::vector<float> mask_data(batch * sequence * sequence, 0.0f);
-    for (std::size_t b = 0; b < batch; ++b) for (std::size_t i = 0; i < sequence; ++i) for (std::size_t j = i + 1; j < sequence; ++j) mask_data[(b * sequence + i) * sequence + j] = -1.0e9f;
-    const Tensor mask({batch, sequence, sequence}, std::move(mask_data));
-    return batched_linear(batched_matmul(batched_softmax_rows(scores + mask), batched_linear(input, value_)), output_);
+    auto query = batched_linear(input, query_);
+    auto key = batched_linear(input, key_);
+    if (use_rotary_) {
+        query = rotary_position_embedding(query);
+        key = rotary_position_embedding(key);
+    }
+    return batched_linear(batched_causal_attention(query, key, batched_linear(input, value_), scale_), output_);
 }
 std::vector<NamedParameter> CausalSelfAttention::named_parameters() const {
     std::vector<NamedParameter> result;

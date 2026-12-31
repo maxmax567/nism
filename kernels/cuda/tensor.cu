@@ -94,135 +94,183 @@ __global__ void softmax_backward_kernel(const float* probabilities, const float*
 __global__ void swiglu_kernel(const float* gate, const float* value, float* output, int total) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < total) {
-        const float sigmoid = 1.0f / (1.0f + expf(-value[index]));
-        output[index] = gate[index] * sigmoid;
+        const float gate_sigmoid = 1.0f / (1.0f + expf(-gate[index]));
+        output[index] = gate[index] * gate_sigmoid * value[index];
     }
 }
 __global__ void swiglu_backward_kernel(const float* gate, const float* value, const float* grad_output,
                                        float* grad_gate, float* grad_value, int total) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= total) return;
-    const float sigmoid = 1.0f / (1.0f + expf(-value[index]));
-    grad_gate[index] = grad_output[index] * sigmoid;
-    grad_value[index] = grad_output[index] * gate[index] * sigmoid * (1.0f - sigmoid);
+    const float gate_sigmoid = 1.0f / (1.0f + expf(-gate[index]));
+    grad_gate[index] = grad_output[index] * value[index] * gate_sigmoid *
+                       (1.0f + gate[index] * (1.0f - gate_sigmoid));
+    grad_value[index] = grad_output[index] * gate[index] * gate_sigmoid;
 }
-__global__ void attention_kernel(const float* query, const float* key, const float* value,
-                                 float* output, int batch, int sequence, int dimension, float scale) {
+__global__ void attention_scores_kernel(const float* query, const float* key, float* scores,
+                                        int batch, int sequence, int dimension, float scale) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
-    const int total = batch * sequence * dimension;
+    const int total = batch * sequence * sequence;
     if (index >= total) return;
+    const int column = index % sequence;
+    const int row = (index / sequence) % sequence;
+    const int b = index / (sequence * sequence);
+    if (column > row) {
+        scores[index] = -CUDART_INF_F;
+        return;
+    }
+    float score = 0.0f;
+    for (int d = 0; d < dimension; ++d) {
+        score += query[(b * sequence + row) * dimension + d]
+               * key[(b * sequence + column) * dimension + d];
+    }
+    scores[index] = score * scale;
+}
+__global__ void attention_softmax_kernel(const float* scores, float* probabilities,
+                                         int batch, int sequence) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int rows = batch * sequence;
+    if (index >= rows) return;
+    const int row = index % sequence;
+    const int b = index / sequence;
+    const int offset = (b * sequence + row) * sequence;
+    float maximum = -CUDART_INF_F;
+    for (int column = 0; column <= row; ++column)
+        maximum = fmaxf(maximum, scores[offset + column]);
+    float denominator = 0.0f;
+    for (int column = 0; column <= row; ++column) {
+        const float exponential = expf(scores[offset + column] - maximum);
+        probabilities[offset + column] = exponential;
+        denominator += exponential;
+    }
+    for (int column = 0; column < sequence; ++column) {
+        if (column <= row) probabilities[offset + column] /= denominator;
+        else probabilities[offset + column] = 0.0f;
+    }
+}
+__global__ void attention_output_kernel(const float* probabilities, const float* value,
+                                        float* output, int batch, int sequence, int dimension) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= batch * sequence * dimension) return;
     const int d = index % dimension;
     const int row = (index / dimension) % sequence;
     const int b = index / (sequence * dimension);
-    float maximum = -CUDART_INF_F;
-    for (int j = 0; j <= row; ++j) {
-        float score = 0.0f;
-        for (int k = 0; k < dimension; ++k) {
-            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
-        }
-        maximum = fmaxf(maximum, score * scale);
-    }
-    float denominator = 0.0f;
-    for (int j = 0; j <= row; ++j) {
-        float score = 0.0f;
-        for (int k = 0; k < dimension; ++k) {
-            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
-        }
-        denominator += expf(score * scale - maximum);
-    }
     float result = 0.0f;
-    for (int j = 0; j <= row; ++j) {
-        float score = 0.0f;
-        for (int k = 0; k < dimension; ++k) {
-            score += query[(b * sequence + row) * dimension + k] * key[(b * sequence + j) * dimension + k];
-        }
-        result += (expf(score * scale - maximum) / denominator) * value[(b * sequence + j) * dimension + d];
-    }
+    const int probability_offset = (b * sequence + row) * sequence;
+    for (int column = 0; column <= row; ++column)
+        result += probabilities[probability_offset + column]
+                * value[(b * sequence + column) * dimension + d];
     output[index] = result;
 }
-__device__ float attention_probability(const float* query, const float* key, int batch_index,
-                                       int row, int column, int sequence, int dimension, float scale) {
-    float maximum = -CUDART_INF_F;
-    for (int j = 0; j <= row; ++j) {
-        float score = 0.0f;
-        for (int k = 0; k < dimension; ++k)
-            score += query[(batch_index * sequence + row) * dimension + k]
-                   * key[(batch_index * sequence + j) * dimension + k];
-        maximum = fmaxf(maximum, score * scale);
-    }
-    float denominator = 0.0f;
-    for (int j = 0; j <= row; ++j) {
-        float score = 0.0f;
-        for (int k = 0; k < dimension; ++k)
-            score += query[(batch_index * sequence + row) * dimension + k]
-                   * key[(batch_index * sequence + j) * dimension + k];
-        denominator += expf(score * scale - maximum);
-    }
-    float score = 0.0f;
-    for (int k = 0; k < dimension; ++k)
-        score += query[(batch_index * sequence + row) * dimension + k]
-               * key[(batch_index * sequence + column) * dimension + k];
-    return expf(score * scale - maximum) / denominator;
+__global__ void attention_scale_mask_kernel(float* scores, int batch, int sequence, float scale) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = batch * sequence * sequence;
+    if (index >= total) return;
+    const int column = index % sequence;
+    const int row = (index / sequence) % sequence;
+    scores[index] = column > row ? -CUDART_INF_F : scores[index] * scale;
 }
-__device__ float attention_score_gradient(const float* query, const float* key, const float* value,
-                                          const float* grad_output, int batch_index, int row,
-                                          int column, int sequence, int dimension, float scale) {
-    float probability_gradient = 0.0f;
+__global__ void attention_probability_gradient_kernel(const float* value, const float* grad_output,
+                                                      float* grad_probabilities, int batch,
+                                                      int sequence, int dimension) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = batch * sequence * sequence;
+    if (index >= total) return;
+    const int column = index % sequence;
+    const int row = (index / sequence) % sequence;
+    const int b = index / (sequence * sequence);
+    if (column > row) {
+        grad_probabilities[index] = 0.0f;
+        return;
+    }
+    float result = 0.0f;
     for (int d = 0; d < dimension; ++d)
-        probability_gradient += grad_output[(batch_index * sequence + row) * dimension + d]
-                              * value[(batch_index * sequence + column) * dimension + d];
-    float mean = 0.0f;
-    for (int j = 0; j <= row; ++j) {
-        float current = 0.0f;
-        for (int d = 0; d < dimension; ++d)
-            current += grad_output[(batch_index * sequence + row) * dimension + d]
-                     * value[(batch_index * sequence + j) * dimension + d];
-        mean += attention_probability(query, key, batch_index, row, j, sequence, dimension, scale) * current;
-    }
-    return attention_probability(query, key, batch_index, row, column, sequence, dimension, scale)
-         * (probability_gradient - mean);
+        result += grad_output[(b * sequence + row) * dimension + d]
+                * value[(b * sequence + column) * dimension + d];
+    grad_probabilities[index] = result;
 }
-__global__ void attention_grad_query_kernel(const float* query, const float* key, const float* value,
-                                            const float* grad_output, float* grad_query,
-                                            int batch, int sequence, int dimension, float scale) {
+__global__ void attention_softmax_backward_kernel(const float* probabilities,
+                                                  const float* grad_probabilities,
+                                                  float* grad_scores, int batch, int sequence) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int rows = batch * sequence;
+    if (index >= rows) return;
+    const int row = index % sequence;
+    const int b = index / sequence;
+    const int offset = (b * sequence + row) * sequence;
+    float dot = 0.0f;
+    for (int column = 0; column <= row; ++column)
+        dot += probabilities[offset + column] * grad_probabilities[offset + column];
+    for (int column = 0; column < sequence; ++column) {
+        grad_scores[offset + column] = column <= row
+            ? probabilities[offset + column] * (grad_probabilities[offset + column] - dot)
+            : 0.0f;
+    }
+}
+__global__ void attention_grad_query_kernel(const float* key, const float* grad_scores,
+                                            float* grad_query, int batch, int sequence,
+                                            int dimension, float scale) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= batch * sequence * dimension) return;
     const int d = index % dimension;
     const int row = (index / dimension) % sequence;
-    const int batch_index = index / (sequence * dimension);
+    const int b = index / (sequence * dimension);
+    const int score_offset = (b * sequence + row) * sequence;
     float result = 0.0f;
-    for (int j = 0; j <= row; ++j)
-        result += attention_score_gradient(query, key, value, grad_output, batch_index, row, j, sequence, dimension, scale)
-                * key[(batch_index * sequence + j) * dimension + d] * scale;
+    for (int column = 0; column <= row; ++column)
+        result += grad_scores[score_offset + column]
+                * key[(b * sequence + column) * dimension + d] * scale;
     grad_query[index] = result;
 }
-__global__ void attention_grad_key_kernel(const float* query, const float* key, const float* value,
-                                          const float* grad_output, float* grad_key,
-                                          int batch, int sequence, int dimension, float scale) {
+__global__ void attention_grad_key_kernel(const float* query, const float* grad_scores,
+                                          float* grad_key, int batch, int sequence,
+                                          int dimension, float scale) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= batch * sequence * dimension) return;
     const int d = index % dimension;
     const int column = (index / dimension) % sequence;
-    const int batch_index = index / (sequence * dimension);
+    const int b = index / (sequence * dimension);
     float result = 0.0f;
     for (int row = column; row < sequence; ++row)
-        result += attention_score_gradient(query, key, value, grad_output, batch_index, row, column, sequence, dimension, scale)
-                * query[(batch_index * sequence + row) * dimension + d] * scale;
+        result += grad_scores[(b * sequence + row) * sequence + column]
+                * query[(b * sequence + row) * dimension + d] * scale;
     grad_key[index] = result;
 }
-__global__ void attention_grad_value_kernel(const float* query, const float* key, const float* value,
-                                            const float* grad_output, float* grad_value,
-                                            int batch, int sequence, int dimension, float scale) {
+__global__ void attention_grad_value_kernel(const float* probabilities, const float* grad_output,
+                                            float* grad_value, int batch, int sequence,
+                                            int dimension) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= batch * sequence * dimension) return;
     const int d = index % dimension;
     const int column = (index / dimension) % sequence;
-    const int batch_index = index / (sequence * dimension);
+    const int b = index / (sequence * dimension);
     float result = 0.0f;
     for (int row = column; row < sequence; ++row)
-        result += attention_probability(query, key, batch_index, row, column, sequence, dimension, scale)
-                * grad_output[(batch_index * sequence + row) * dimension + d];
+        result += probabilities[(b * sequence + row) * sequence + column]
+                * grad_output[(b * sequence + row) * dimension + d];
     grad_value[index] = result;
+}
+void compute_attention_probabilities(const CudaTensor& query, const CudaTensor& key,
+                                     float scale, CudaTensor& probabilities,
+                                     const Stream* stream) {
+    const auto& shape = query.shape();
+    const int batch = static_cast<int>(shape[0]);
+    const int sequence = static_cast<int>(shape[1]);
+    const int dimension = static_cast<int>(shape[2]);
+    const int score_count = batch * sequence * sequence;
+    probabilities.resize({shape[0], shape[1], shape[1]});
+    cuda_backend::batched_attention_scores(
+        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
+        static_cast<float*>(probabilities.data()), batch, sequence, dimension,
+        stream ? stream->native_handle() : nullptr);
+    attention_scale_mask_kernel<<<(score_count + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<float*>(probabilities.data()), batch, sequence, scale);
+    check(cudaGetLastError());
+    const int row_count = batch * sequence;
+    attention_softmax_kernel<<<(row_count + 127) / 128, 128, 0, native_stream(stream)>>>(
+        static_cast<const float*>(probabilities.data()), static_cast<float*>(probabilities.data()),
+        batch, sequence);
+    check(cudaGetLastError());
 }
 __global__ void cross_entropy_backward_kernel(const float* logits, const float* targets,
                                               float* grad_logits, float* loss,
@@ -491,9 +539,18 @@ void swiglu_backward(const CudaTensor& gate, const CudaTensor& value,
 }
 CudaTensor causal_attention(const CudaTensor& query, const CudaTensor& key, const CudaTensor& value, float scale, const Stream* stream) {
     if (query.shape().size() != 3 || key.shape() != query.shape() || value.shape() != query.shape() || scale <= 0.0f) throw std::invalid_argument("nism cuda: attention shape mismatch");
-    CudaTensor output(query.shape()); const auto& shape = query.shape();
-    attention_kernel<<<(static_cast<int>(output.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(static_cast<const float*>(query.data()), static_cast<const float*>(key.data()), static_cast<const float*>(value.data()), static_cast<float*>(output.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]), static_cast<int>(shape[2]), scale);
-    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
+    const auto& shape = query.shape();
+    const int batch = static_cast<int>(shape[0]);
+    const int sequence = static_cast<int>(shape[1]);
+    const int dimension = static_cast<int>(shape[2]);
+    CudaTensor probabilities;
+    compute_attention_probabilities(query, key, scale, probabilities, stream);
+    CudaTensor output(query.shape());
+    cuda_backend::batched_matmul_batched(
+        static_cast<const float*>(probabilities.data()), static_cast<const float*>(value.data()),
+        static_cast<float*>(output.data()), batch, sequence, sequence, dimension,
+        stream ? stream->native_handle() : nullptr);
+    if (stream) stream->synchronize(); return output;
 }
 void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
                                const CudaTensor& value, const CudaTensor& grad_output,
@@ -506,22 +563,36 @@ void causal_attention_backward(const CudaTensor& query, const CudaTensor& key,
     grad_key.resize(key.shape());
     grad_value.resize(value.shape());
     const auto& shape = query.shape();
+    const int batch = static_cast<int>(shape[0]);
+    const int sequence = static_cast<int>(shape[1]);
+    const int dimension = static_cast<int>(shape[2]);
     const int total = static_cast<int>(query.numel());
+    const int score_count = batch * sequence * sequence;
+    CudaTensor probabilities;
+    compute_attention_probabilities(query, key, scale, probabilities, stream);
+    CudaTensor grad_probabilities({shape[0], shape[1], shape[1]});
+    CudaTensor grad_scores({shape[0], shape[1], shape[1]});
+    attention_probability_gradient_kernel<<<(score_count + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_probabilities.data()), batch, sequence, dimension);
+    check(cudaGetLastError());
+    const int row_count = batch * sequence;
+    attention_softmax_backward_kernel<<<(row_count + 127) / 128, 128, 0, native_stream(stream)>>>(
+        static_cast<const float*>(probabilities.data()),
+        static_cast<const float*>(grad_probabilities.data()),
+        static_cast<float*>(grad_scores.data()), batch, sequence);
+    check(cudaGetLastError());
     attention_grad_query_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
-        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
-        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
-        static_cast<float*>(grad_query.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
-        static_cast<int>(shape[2]), scale);
+        static_cast<const float*>(key.data()), static_cast<const float*>(grad_scores.data()),
+        static_cast<float*>(grad_query.data()), batch, sequence, dimension, scale);
+    check(cudaGetLastError());
     attention_grad_key_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
-        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
-        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
-        static_cast<float*>(grad_key.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
-        static_cast<int>(shape[2]), scale);
+        static_cast<const float*>(query.data()), static_cast<const float*>(grad_scores.data()),
+        static_cast<float*>(grad_key.data()), batch, sequence, dimension, scale);
+    check(cudaGetLastError());
     attention_grad_value_kernel<<<(total + 255) / 256, 256, 0, native_stream(stream)>>>(
-        static_cast<const float*>(query.data()), static_cast<const float*>(key.data()),
-        static_cast<const float*>(value.data()), static_cast<const float*>(grad_output.data()),
-        static_cast<float*>(grad_value.data()), static_cast<int>(shape[0]), static_cast<int>(shape[1]),
-        static_cast<int>(shape[2]), scale);
+        static_cast<const float*>(probabilities.data()), static_cast<const float*>(grad_output.data()),
+        static_cast<float*>(grad_value.data()), batch, sequence, dimension);
     check(cudaGetLastError()); if (stream) stream->synchronize();
 }
 float cross_entropy_backward(const CudaTensor& logits, const CudaTensor& targets,

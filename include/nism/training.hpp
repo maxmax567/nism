@@ -17,7 +17,10 @@ class Module {
 public:
     virtual ~Module() = default;
     [[nodiscard]] virtual Tensor forward(const Tensor& input) const = 0;
+    [[nodiscard]] virtual bool supports_batched_forward() const noexcept { return false; }
+    [[nodiscard]] virtual Tensor forward_batched(const Tensor& input) const { return forward(input); }
     [[nodiscard]] virtual std::vector<NamedParameter> named_parameters() const = 0;
+    [[nodiscard]] virtual Tensor auxiliary_loss() const { return Tensor::scalar(0.0f); }
     [[nodiscard]] std::vector<Tensor> parameters() const;
     [[nodiscard]] std::vector<Tensor> trainable_parameters() const;
 };

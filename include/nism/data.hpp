@@ -45,16 +45,21 @@ class BatchLoader {
 public:
     BatchLoader(std::vector<std::vector<std::uint32_t>> sequences, std::size_t batch_size,
                 std::size_t sequence_length, std::size_t pad_id = BPETokenizer::end_of_text_id);
-    void reset() noexcept { cursor_ = 0; }
-    [[nodiscard]] bool has_next() const noexcept { return cursor_ < sequences_.size(); }
+    void reset() noexcept;
+    [[nodiscard]] bool has_next() const noexcept { return cursor_ < target_count_; }
     LanguageBatch next();
 
 private:
+    void advance_token() noexcept;
+
     std::vector<std::vector<std::uint32_t>> sequences_;
     std::size_t batch_size_;
     std::size_t sequence_length_;
     std::size_t pad_id_;
+    std::size_t target_count_ = 0;
     std::size_t cursor_ = 0;
+    std::size_t sequence_index_ = 0;
+    std::size_t token_index_ = 0;
 };
 
 class HuggingFaceTextStream {

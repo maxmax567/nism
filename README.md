@@ -6,7 +6,7 @@ The project is designed around interchangeable **Expert Cells** and hierarchical
 
 ## Project status
 
-The normal CUDA language model training path is implemented and is being validated on an NVIDIA RTX 3060 12 GB with CUDA Toolkit 12.0 (`sm_86`). The hierarchical CUDA training path is the next major milestone.
+The normal CUDA language model path and a tiny hierarchical training path are implemented and validated on an NVIDIA RTX 3060 12 GB with CUDA Toolkit 12.0 (`sm_86`). These smoke tests do not establish long-run stability or training at the approximately 100M-parameter target. The next milestones are longer runs, measured scaling, and real expert movement between RAM and VRAM.
 
 | Area | Status | Notes |
 |---|---|---|
@@ -30,20 +30,21 @@ The normal CUDA language model training path is implemented and is being validat
 | CUDA flat Expert Cell bank | Complete | Top1 and Soft routing, SwiGLU experts and GPU token recomposition |
 | CUDA `AdamW` | Complete | Moments and parameter updates stay on device |
 | CUDA `LanguageModel` forward | Validated | CPU/CUDA max error previously measured at `2.23517e-08` |
-| CUDA `LanguageModel::train_step()` | Implemented | Full Transformer forward/backward and AdamW update |
-| CUDA bias-gradient reduction | Implemented | Runs on GPU without a temporary host download |
-| CUDA loss reduction | Validating | RTX 3060 smoke test checks that loss decreases |
-| CUDA hierarchical forward | Implemented | Nested main/language routing (Top1 and Soft); RTX 3060 validation pending |
-| CUDA hierarchical backward | Implemented | Top1 and Soft routing-aware backward; RTX 3060 validation pending |
-| CUDA hierarchical `train_step()` | Implemented | Tiny-model path exists; decreasing-loss validation pending on RTX 3060 |
-| CUDA RAM/VRAM expert dispatcher | Pending | Physical expert movement, LRU cache and prefetch |
+| CUDA `LanguageModel::train_step()` | Validated | End-to-end smoke test with decreasing loss on RTX 3060 |
+| CUDA bias-gradient reduction | Validated | Runs on GPU without a temporary host download |
+| CUDA loss reduction | Validated | Checked by the CUDA training smoke test |
+| CUDA hierarchical forward | Validated | Nested main/language routing (Top1 and Soft) matches the CPU reference on RTX 3060 |
+| CUDA hierarchical backward | Validated | Top1 and Soft routing-aware backward tested on RTX 3060 |
+| CUDA hierarchical `train_step()` | Validated (tiny) | Tiny-model smoke test with decreasing loss on RTX 3060 |
+| CUDA checkpointing and accumulation | Validated for current scope | Transactional checkpoints, GPU gradient accumulation, and hierarchical microbatching; long-run training remains |
+| CUDA RAM/VRAM expert dispatcher | In progress | Host-side placement plan exists; physical expert movement, byte-bounded LRU, and prefetch remain |
 | AMD GPU backend | Planned | Future GPU backend after CUDA stabilization |
 | Intel GPU backend | Future | Planned after the AMD backend and common GPU abstractions |
-| Apple GPU backend | Future | Planned for a later Metal-based implementation |
-| ~100M-parameter hierarchical training | Pending | Must follow successful tiny-model validation |
+| Apple GPU backend | Planned | Planned for a later Metal-based implementation |
+| ~100M-parameter hierarchical training | Not validated | Tiny hierarchical training is validated; scaling and full-size training remain |
 | Python API | Planned | Nanobind is the intended future binding layer |
 
-The project does **not** claim that the approximately 100M-parameter hierarchical model is training on the GPU yet. That claim will only be made after a real hierarchical CUDA training step has been validated on the RTX 3060.
+The project does **not** claim that the approximately 100M-parameter hierarchical model is training on the GPU yet. The validated tiny-model smoke test is an earlier milestone; scaling, long-run stability, and full-size training remain.
 
 ## Completion dashboard
 
@@ -82,19 +83,19 @@ The percentages below are engineering progress estimates. A component is marked 
 
 ### Progress toward training milestones
 
-These milestones are intentionally separate because the normal CUDA language model and the hierarchical 100M model have very different remaining work.
+These milestones distinguish a validated training step from a useful long-running model and from the approximately 100M-parameter target.
 
-| Milestone | Progress | Meaning |
-|---|---:|---|
-| First normal CUDA language model training step | 100% | Implemented and validated on the RTX 3060 |
-| Small normal CUDA training run | 90% | Core works; longer-run stability and performance tuning remain |
-| First flat Expert Cell CUDA forward | 100% | CPU/CUDA bank comparison is implemented and tested |
-| First nested hierarchical CUDA forward | 20% | Router softmax and flat bank are ready; nested composition remains |
-| First tiny hierarchical CUDA training run | 15% | Infrastructure exists, but hierarchical backward is still pending |
-| First useful hierarchical CUDA model | 10% | Requires routing-aware backward, balancing and longer training |
-| Approximately 100M-parameter hierarchical CUDA model | 5% | Requires all hierarchical, memory and scaling phases |
+| Milestone | Status | Meaning |
+|---|---|---|
+| First normal CUDA language model training step | Validated | End-to-end smoke test on RTX 3060 with decreasing loss |
+| Small normal CUDA training run | In progress | Longer-run stability and performance tuning remain |
+| First flat Expert Cell CUDA forward | Validated | CPU/CUDA bank comparison is implemented and tested |
+| First nested hierarchical CUDA forward | Validated | Nested routing matches the CPU reference on RTX 3060 |
+| First tiny hierarchical CUDA training run | Validated | Tiny `train_step()` smoke test on RTX 3060 has decreasing loss |
+| First useful hierarchical CUDA model | In progress | Longer runs and routing/load-balance evaluation remain |
+| Approximately 100M-parameter hierarchical CUDA model | Not validated | Full-size training and the required memory/scaling work remain |
 
-For the immediate objective — **the first hierarchical model that actually trains on CUDA** — the project is approximately **15% complete**. The normal non-hierarchical CUDA training path is already at **100% for its current functional scope**. The approximately 100M-parameter target is a separate, later milestone and is currently estimated at **5%** because the essential hierarchical backward and memory orchestration are still ahead.
+The first hierarchical CUDA training step is no longer the pending milestone: the tiny-model path has been validated. The main gap is scaling that result into stable, useful training; the approximately 100M-parameter target has not yet been validated.
 
 ## Current CUDA validation
 
@@ -120,7 +121,9 @@ The CUDA tests cover:
 - SwiGLU backward;
 - causal attention backward;
 - CUDA AdamW updates;
-- CUDA cross-entropy and logits gradients.
+- CUDA cross-entropy and logits gradients;
+- nested hierarchical forward and routing-aware backward;
+- tiny hierarchical training with decreasing loss and microbatching.
 
 The current validation GPU is:
 
@@ -134,15 +137,12 @@ Architecture: sm_86
 
 The next development sequence is:
 
-1. Finish RTX 3060 validation of the normal CUDA `train_step()`.
-2. Implement CUDA forward for the hierarchical model with nested Top1/Soft routing.
-3. Add routing-aware activation caches and backward for hierarchical experts.
-4. Validate a tiny hierarchical CUDA model with Soft routing and a decreasing loss.
-5. Add CUDA gather/scatter kernels for expert dispatch.
-6. Add physical RAM/VRAM Expert Cell movement, byte-based LRU caching, streams, events and prefetch.
-7. Add gradient clipping, microbatching, gradient accumulation and CUDA checkpointing.
-8. Scale the validated implementation toward the approximately 100M-parameter model.
-9. Add a thin Python API using nanobind once the C++ API is stable.
+1. Run longer CUDA training on the RTX 3060 and record loss, runtime, peak VRAM, and checkpoint-resume behavior.
+2. Benchmark model, sequence, batch, and microbatch sizes to establish a measured scaling envelope.
+3. Implement actual RAM/VRAM Expert Cell transfers with a byte-bounded LRU policy; verify placement and fallback behavior.
+4. Add asynchronous transfer, streams/events, and prefetch after the movement path is correct.
+5. Scale incrementally toward the approximately 100M-parameter model and validate full-size training before making that claim.
+6. Add a thin Python API using nanobind once the C++ API is stable.
 
 ## Design decisions
 

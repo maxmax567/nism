@@ -118,11 +118,12 @@ int main() {
     assert(std::all_of(nested_router.begin(), nested_router.end(),
                        [](float value) { return value == 0.0f; }));
     const auto nested_math = nested_gradients.math.output.weight.download();
+    const auto nested_language = nested_gradients.language.experts[0].output.weight.download();
     assert(std::any_of(nested_math.begin(), nested_math.end(), [](float value) {
         return std::isfinite(value) && std::abs(value) > 1e-8f;
-    }) || std::any_of(nested_gradients.language.experts[0].output.weight.download().begin(),
-                      nested_gradients.language.experts[0].output.weight.download().end(),
-                      [](float value) { return std::isfinite(value) && std::abs(value) > 1e-8f; }));
+    }) || std::any_of(nested_language.begin(), nested_language.end(), [](float value) {
+        return std::isfinite(value) && std::abs(value) > 1e-8f;
+    }));
     std::cout << "cuda-expert-test: nested Top1 backward passed\n";
 
     hierarchical.main_bank().set_routing_mode(nism::RoutingMode::Soft);

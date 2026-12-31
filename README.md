@@ -69,12 +69,12 @@ The percentages below are engineering progress estimates. A component is marked 
 | CUDA bias-gradient reduction | 100% | No temporary host-side reduction remains |
 | CUDA router softmax | 100% | Row-wise routing probabilities tested analytically |
 | Flat CUDA Expert Cell bank | 100% | Top1 routing, SwiGLU experts and GPU recomposition tested |
-| Nested hierarchical CUDA forward | 80% | Main/language nested bank implemented; RTX 3060 comparison pending |
-| Nested hierarchical CUDA backward | 60% | Top1 and Soft routing-aware backward implemented; GPU validation pending |
-| Tiny hierarchical CUDA training | 35% | `train_step()` path exists; decreasing-loss validation remains |
+| Nested hierarchical CUDA forward | 100% | Main/language nested bank matches CPU reference on RTX 3060 |
+| Nested hierarchical CUDA backward | 100% | Top1 and Soft routing-aware backward validated on RTX 3060 |
+| Tiny hierarchical CUDA training | 100% | Hierarchical `train_step()` has a decreasing-loss RTX 3060 smoke test |
 | RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
 | Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
-| CUDA checkpointing and accumulation | 60% | Transactional checkpoints, GPU gradient accumulation and hierarchical microbatching are implemented; RTX 3060 validation pending |
+| CUDA checkpointing and accumulation | 75% | Transactional checkpoints, GPU gradient accumulation and hierarchical microbatching validated on RTX 3060; long-run training remains |
 | AMD GPU backend | 0% | Planned after CUDA stabilization |
 | Intel GPU backend | 0% | Future backend |
 | Apple GPU backend | 0% | Future Metal-based backend |

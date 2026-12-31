@@ -36,20 +36,40 @@ void Trainer::clip_gradients() {
     const float scale = config_.max_gradient_norm / norm; for (auto parameter : model_.parameters()) for (auto& gradient : parameter.grad()) gradient *= scale;
 }
 
+void Trainer::scale_gradients(float scale) {
+    for (auto parameter : model_.parameters())
+        for (auto& gradient : parameter.grad()) gradient *= scale;
+}
+
 TrainStats Trainer::fit(BatchLoader& loader) {
-    TrainStats stats; float total_loss = 0.0f;
+    if (config_.gradient_accumulation_steps == 0)
+        throw std::invalid_argument("Trainer: gradient_accumulation_steps must be positive");
+    TrainStats stats; float total_loss = 0.0f; std::size_t accumulated = 0;
+    optimizer_.zero_grad();
+    const auto apply_accumulated = [&]() {
+        if (accumulated == 0) return;
+        scale_gradients(1.0f / static_cast<float>(accumulated));
+        clip_gradients();
+        optimizer_.step();
+        optimizer_.zero_grad();
+        accumulated = 0;
+    };
     for (std::size_t epoch = 0; epoch < config_.epochs; ++epoch) {
         loader.reset();
         while (loader.has_next()) {
             if (config_.max_steps != 0 && stats.steps >= config_.max_steps) {
+                apply_accumulated();
                 stats.mean_loss = stats.steps == 0 ? 0.0f : total_loss / static_cast<float>(stats.steps);
                 return stats;
             }
             auto batch = loader.next(); auto loss = batch_loss(batch); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
-            loss.backward(); clip_gradients(); optimizer_.step(); optimizer_.zero_grad();
+            loss.backward(accumulated != 0);
+            ++accumulated;
+            if (accumulated == config_.gradient_accumulation_steps) apply_accumulated();
             if (config_.log_every != 0 && stats.steps % config_.log_every == 0) std::cout << "step=" << stats.steps << " loss=" << stats.last_loss << "\n";
             if (config_.checkpoint_every != 0 && stats.steps % config_.checkpoint_every == 0) save_checkpoint(config_.checkpoint_prefix + "-" + std::to_string(stats.steps) + ".nckp", model_, &optimizer_);
         }
+        apply_accumulated();
     }
     stats.mean_loss = stats.steps == 0 ? 0.0f : total_loss / static_cast<float>(stats.steps); return stats;
 }

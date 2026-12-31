@@ -56,6 +56,7 @@ The percentages below are engineering progress estimates. A component is marked 
 | CPU tensor, autograd and modules | 100% | Reference implementation validated by the native test suite |
 | CPU `LanguageModel` training | 100% | Training, batching, checkpoints and optimizer available |
 | CPU hierarchical model | 100% | Main/secondary routing and phase training available |
+| CPU gradient accumulation | 100% | Trainer averages configurable groups of batches before AdamW updates |
 | x86-64 CPU target | 100% | Primary development and validation platform |
 | ARM64 target | 0% | Planned future implementation |
 | RISC-V target | 35% | Experimental scalar backend and optional RVV detection |
@@ -73,7 +74,7 @@ The percentages below are engineering progress estimates. A component is marked 
 | Tiny hierarchical CUDA training | 35% | `train_step()` path exists; decreasing-loss validation remains |
 | RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
 | Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
-| CUDA checkpointing and accumulation | 35% | `sync_to_host()` enables CPU `.nckp` saving; CUDA optimizer state pending |
+| CUDA checkpointing and accumulation | 45% | Host-side checkpointing, transactional saves and Trainer accumulation are available; CUDA optimizer state pending |
 | AMD GPU backend | 0% | Planned after CUDA stabilization |
 | Intel GPU backend | 0% | Future backend |
 | Apple GPU backend | 0% | Future Metal-based backend |

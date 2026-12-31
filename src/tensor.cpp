@@ -116,13 +116,14 @@ void Tensor::zero_grad() {
     std::fill(impl_->grad.begin(), impl_->grad.end(), 0.0f);
 }
 
-void Tensor::backward() {
+void Tensor::backward(bool accumulate) {
     require_defined();
     if (numel() != 1) throw std::invalid_argument("Tensor::backward requires a scalar tensor");
     std::vector<std::shared_ptr<Impl>> order;
     std::unordered_set<std::shared_ptr<Impl>> visited;
     build_topology(impl_, order, visited);
-    for (const auto& node : order) std::fill(node->grad.begin(), node->grad.end(), 0.0f);
+    if (!accumulate)
+        for (const auto& node : order) std::fill(node->grad.begin(), node->grad.end(), 0.0f);
     impl_->grad[0] += 1.0f;
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         if ((*it)->node) (*it)->node->backward((*it)->grad);

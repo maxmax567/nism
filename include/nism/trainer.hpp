@@ -14,6 +14,7 @@ struct TrainConfig {
     float max_gradient_norm = 1.0f;
     std::size_t log_every = 10;
     std::size_t checkpoint_every = 0;
+    std::size_t gradient_accumulation_steps = 1;
     std::string checkpoint_prefix = "build/nism-checkpoint";
 };
 
@@ -32,6 +33,7 @@ public:
 private:
     Tensor batch_loss(const LanguageBatch& batch);
     void clip_gradients();
+    void scale_gradients(float scale);
     Module& model_;
     AdamW& optimizer_;
     TrainConfig config_;

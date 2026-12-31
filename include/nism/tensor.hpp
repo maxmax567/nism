@@ -28,7 +28,7 @@ public:
     [[nodiscard]] std::vector<float>& grad();
 
     void zero_grad();
-    void backward();
+    void backward(bool accumulate = false);
     [[nodiscard]] float item() const;
     [[nodiscard]] std::string repr() const;
 

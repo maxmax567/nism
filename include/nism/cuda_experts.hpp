@@ -110,7 +110,6 @@ private:
     RoutingMode mode_ = RoutingMode::Top1;
     CudaTensor last_probabilities_;
     std::vector<std::size_t> last_routes_;
-    RoutingMode mode_ = RoutingMode::Top1;
 };
 
 class CudaNestedExpertBank {

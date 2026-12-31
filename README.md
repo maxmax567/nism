@@ -33,9 +33,9 @@ The normal CUDA language model training path is implemented and is being validat
 | CUDA `LanguageModel::train_step()` | Implemented | Full Transformer forward/backward and AdamW update |
 | CUDA bias-gradient reduction | Implemented | Runs on GPU without a temporary host download |
 | CUDA loss reduction | Validating | RTX 3060 smoke test checks that loss decreases |
-| CUDA hierarchical forward | Validated | Nested main/language routing (Top1 and Soft) matches CPU |
-| CUDA hierarchical backward | Validated | Top1 and Soft routing-aware backward with analytical tests |
-| CUDA hierarchical `train_step()` | Validated | Decreasing-loss smoke test, route inspection and `sync_to_host()` |
+| CUDA hierarchical forward | Implemented | Nested main/language routing (Top1 and Soft); RTX 3060 validation pending |
+| CUDA hierarchical backward | Implemented | Top1 and Soft routing-aware backward; RTX 3060 validation pending |
+| CUDA hierarchical `train_step()` | Implemented | Tiny-model path exists; decreasing-loss validation pending on RTX 3060 |
 | CUDA RAM/VRAM expert dispatcher | Pending | Physical expert movement, LRU cache and prefetch |
 | AMD GPU backend | Planned | Future GPU backend after CUDA stabilization |
 | Intel GPU backend | Future | Planned after the AMD backend and common GPU abstractions |
@@ -68,9 +68,9 @@ The percentages below are engineering progress estimates. A component is marked 
 | CUDA bias-gradient reduction | 100% | No temporary host-side reduction remains |
 | CUDA router softmax | 100% | Row-wise routing probabilities tested analytically |
 | Flat CUDA Expert Cell bank | 100% | Top1 routing, SwiGLU experts and GPU recomposition tested |
-| Nested hierarchical CUDA forward | 100% | Main/language nested bank matches CPU in Top1 and Soft modes |
-| Nested hierarchical CUDA backward | 100% | Top1 and Soft routing-aware backward validated against CPU |
-| Tiny hierarchical CUDA training | 100% | `train_step()`, route inspection and `sync_to_host()` validated |
+| Nested hierarchical CUDA forward | 80% | Main/language nested bank implemented; RTX 3060 comparison pending |
+| Nested hierarchical CUDA backward | 60% | Top1 and Soft routing-aware backward implemented; GPU validation pending |
+| Tiny hierarchical CUDA training | 35% | `train_step()` path exists; decreasing-loss validation remains |
 | RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
 | Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
 | CUDA checkpointing and accumulation | 35% | `sync_to_host()` enables CPU `.nckp` saving; CUDA optimizer state pending |

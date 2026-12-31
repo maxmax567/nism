@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 #include <fstream>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -112,8 +114,8 @@ void AdamW::step() {
 void AdamW::zero_grad() { for (auto& parameter : parameters_) parameter.zero_grad(); }
 void AdamW::load_states(std::vector<State> states, std::size_t step_count) { if (states.size() != parameters_.size()) throw std::invalid_argument("AdamW: state parameter count mismatch"); for (std::size_t i = 0; i < states.size(); ++i) if (states[i].first_moment.size() != parameters_[i].numel() || states[i].second_moment.size() != parameters_[i].numel()) throw std::invalid_argument("AdamW: state shape mismatch"); states_ = std::move(states); step_count_ = step_count; }
 
-void save_checkpoint(const std::string& path, const Module& module, const AdamW* optimizer) {
-    std::ofstream out(path, std::ios::binary);
+void write_checkpoint_file(const std::string& path, const Module& module, const AdamW* optimizer) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("checkpoint: cannot open for writing");
     out.write("NCKP", 4);
     write_value(out, checkpoint_version);
@@ -132,6 +134,25 @@ void save_checkpoint(const std::string& path, const Module& module, const AdamW*
             write_vector(out, state.first_moment);
             write_vector(out, state.second_moment);
         }
+    }
+    out.flush();
+    if (!out) throw std::runtime_error("checkpoint: flush failed");
+    out.close();
+    if (!out) throw std::runtime_error("checkpoint: close failed");
+}
+
+void save_checkpoint(const std::string& path, const Module& module, const AdamW* optimizer) {
+    static std::atomic<std::uint64_t> temporary_counter{0};
+    const auto temporary_path = path + ".tmp." + std::to_string(++temporary_counter);
+    try {
+        write_checkpoint_file(temporary_path, module, optimizer);
+        std::error_code error;
+        std::filesystem::rename(temporary_path, path, error);
+        if (error) throw std::runtime_error("checkpoint: atomic rename failed: " + error.message());
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        throw;
     }
 }
 

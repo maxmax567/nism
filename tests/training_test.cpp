@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -32,6 +33,9 @@ int main() {
 
     const std::string checkpoint = "build/training-test.nckp";
     nism::save_checkpoint(checkpoint, model, &optimizer);
+    assert(std::filesystem::exists(checkpoint));
+    for (const auto& entry : std::filesystem::directory_iterator("build"))
+        assert(entry.path().filename().string().find("training-test.nckp.tmp.") == std::string::npos);
     nism::Linear restored(1, 1);
     nism::AdamW restored_optimizer(restored.parameters(), 0.05f, 0.9f, 0.999f, 1e-8f, 0.0f);
     nism::load_checkpoint(checkpoint, restored, &restored_optimizer);
@@ -81,6 +85,20 @@ int main() {
     }
     assert(malicious_failed);
     std::remove(malicious_checkpoint.c_str());
+
+    const std::string blocked_destination = "build/training-test-blocked";
+    std::filesystem::create_directory(blocked_destination);
+    bool save_failed = false;
+    try {
+        nism::save_checkpoint(blocked_destination, model);
+    } catch (const std::exception&) {
+        save_failed = true;
+    }
+    assert(save_failed);
+    assert(std::filesystem::is_directory(blocked_destination));
+    for (const auto& entry : std::filesystem::directory_iterator("build"))
+        assert(entry.path().filename().string().find("training-test-blocked.tmp.") == std::string::npos);
+    std::filesystem::remove(blocked_destination);
     std::remove(checkpoint.c_str());
 
     nism::Sequential network;

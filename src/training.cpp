@@ -3,18 +3,71 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
 namespace nism {
 namespace {
 constexpr std::uint32_t checkpoint_version = 1;
-template <typename T> void write_value(std::ofstream& out, const T& value) { out.write(reinterpret_cast<const char*>(&value), sizeof(T)); if (!out) throw std::runtime_error("checkpoint: write failed"); }
-template <typename T> T read_value(std::ifstream& in) { T value{}; in.read(reinterpret_cast<char*>(&value), sizeof(T)); if (!in) throw std::runtime_error("checkpoint: truncated file"); return value; }
-void write_string(std::ofstream& out, const std::string& value) { write_value(out, static_cast<std::uint64_t>(value.size())); out.write(value.data(), static_cast<std::streamsize>(value.size())); }
-std::string read_string(std::ifstream& in) { const auto size = read_value<std::uint64_t>(in); std::string value(size, '\0'); in.read(value.data(), static_cast<std::streamsize>(size)); if (!in) throw std::runtime_error("checkpoint: truncated string"); return value; }
-void write_vector(std::ofstream& out, const std::vector<float>& values) { write_value(out, static_cast<std::uint64_t>(values.size())); if (!values.empty()) out.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(values.size() * sizeof(float))); }
-std::vector<float> read_vector(std::ifstream& in) { const auto size = read_value<std::uint64_t>(in); std::vector<float> values(size); if (!values.empty()) in.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(size * sizeof(float))); if (!in) throw std::runtime_error("checkpoint: truncated vector"); return values; }
+constexpr std::uint64_t max_checkpoint_string_size = 16ull * 1024ull * 1024ull;
+constexpr std::uint64_t max_checkpoint_rank = 64;
+
+template <typename T>
+void write_value(std::ofstream& out, const T& value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+    if (!out) throw std::runtime_error("checkpoint: write failed");
+}
+
+template <typename T>
+T read_value(std::ifstream& in) {
+    T value{};
+    in.read(reinterpret_cast<char*>(&value), sizeof(T));
+    if (!in) throw std::runtime_error("checkpoint: truncated file");
+    return value;
+}
+
+void write_string(std::ofstream& out, const std::string& value) {
+    write_value(out, static_cast<std::uint64_t>(value.size()));
+    out.write(value.data(), static_cast<std::streamsize>(value.size()));
+    if (!out) throw std::runtime_error("checkpoint: write failed");
+}
+
+std::string read_string(std::ifstream& in) {
+    const auto size = read_value<std::uint64_t>(in);
+    if (size > max_checkpoint_string_size || size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+        throw std::runtime_error("checkpoint: string size limit exceeded");
+    std::string value(static_cast<std::size_t>(size), '\0');
+    if (!value.empty()) in.read(value.data(), static_cast<std::streamsize>(value.size()));
+    if (!in) throw std::runtime_error("checkpoint: truncated string");
+    return value;
+}
+
+void write_vector(std::ofstream& out, const std::vector<float>& values) {
+    write_value(out, static_cast<std::uint64_t>(values.size()));
+    if (!values.empty()) {
+        out.write(reinterpret_cast<const char*>(values.data()),
+                  static_cast<std::streamsize>(values.size() * sizeof(float)));
+        if (!out) throw std::runtime_error("checkpoint: write failed");
+    }
+}
+
+std::vector<float> read_vector(std::ifstream& in, std::size_t expected_size) {
+    const auto size = read_value<std::uint64_t>(in);
+    if (size != expected_size)
+        throw std::runtime_error("checkpoint: vector size mismatch");
+    if (size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
+        size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max() / sizeof(float)))
+        throw std::runtime_error("checkpoint: vector size limit exceeded");
+    std::vector<float> values(static_cast<std::size_t>(size));
+    if (!values.empty()) {
+        in.read(reinterpret_cast<char*>(values.data()),
+                static_cast<std::streamsize>(values.size() * sizeof(float)));
+        if (!in) throw std::runtime_error("checkpoint: truncated vector");
+    }
+    return values;
+}
 }
 
 std::vector<Tensor> Module::parameters() const { std::vector<Tensor> result; for (const auto& item : named_parameters()) result.push_back(item.tensor); return result; }
@@ -38,9 +91,9 @@ Tensor Sequential::forward(const Tensor& input) const {
 }
 std::vector<NamedParameter> Sequential::named_parameters() const {
     std::vector<NamedParameter> result;
-    for (std::size_t index = 0; index < modules_.size(); ++index) {
-        for (const auto& parameter : modules_[index]->named_parameters()) result.push_back({std::to_string(index) + "." + parameter.name, parameter.tensor});
-    }
+    for (std::size_t index = 0; index < modules_.size(); ++index)
+        for (const auto& parameter : modules_[index]->named_parameters())
+            result.push_back({std::to_string(index) + "." + parameter.name, parameter.tensor});
     return result;
 }
 
@@ -60,13 +113,70 @@ void AdamW::zero_grad() { for (auto& parameter : parameters_) parameter.zero_gra
 void AdamW::load_states(std::vector<State> states, std::size_t step_count) { if (states.size() != parameters_.size()) throw std::invalid_argument("AdamW: state parameter count mismatch"); for (std::size_t i = 0; i < states.size(); ++i) if (states[i].first_moment.size() != parameters_[i].numel() || states[i].second_moment.size() != parameters_[i].numel()) throw std::invalid_argument("AdamW: state shape mismatch"); states_ = std::move(states); step_count_ = step_count; }
 
 void save_checkpoint(const std::string& path, const Module& module, const AdamW* optimizer) {
-    std::ofstream out(path, std::ios::binary); if (!out) throw std::runtime_error("checkpoint: cannot open for writing"); out.write("NCKP", 4); write_value(out, checkpoint_version); const auto parameters = module.named_parameters(); write_value(out, static_cast<std::uint64_t>(parameters.size()));
-    for (const auto& item : parameters) { write_string(out, item.name); write_value(out, static_cast<std::uint64_t>(item.tensor.shape().size())); for (auto dim : item.tensor.shape()) write_value(out, static_cast<std::uint64_t>(dim)); write_vector(out, item.tensor.data()); }
-    write_value(out, static_cast<std::uint8_t>(optimizer ? 1 : 0)); if (optimizer) { write_value(out, static_cast<std::uint64_t>(optimizer->step_count())); for (const auto& state : optimizer->states()) { write_vector(out, state.first_moment); write_vector(out, state.second_moment); } }
+    std::ofstream out(path, std::ios::binary);
+    if (!out) throw std::runtime_error("checkpoint: cannot open for writing");
+    out.write("NCKP", 4);
+    write_value(out, checkpoint_version);
+    const auto parameters = module.named_parameters();
+    write_value(out, static_cast<std::uint64_t>(parameters.size()));
+    for (const auto& item : parameters) {
+        write_string(out, item.name);
+        write_value(out, static_cast<std::uint64_t>(item.tensor.shape().size()));
+        for (auto dim : item.tensor.shape()) write_value(out, static_cast<std::uint64_t>(dim));
+        write_vector(out, item.tensor.data());
+    }
+    write_value(out, static_cast<std::uint8_t>(optimizer ? 1 : 0));
+    if (optimizer) {
+        write_value(out, static_cast<std::uint64_t>(optimizer->step_count()));
+        for (const auto& state : optimizer->states()) {
+            write_vector(out, state.first_moment);
+            write_vector(out, state.second_moment);
+        }
+    }
 }
+
 void load_checkpoint(const std::string& path, Module& module, AdamW* optimizer) {
-    std::ifstream in(path, std::ios::binary); if (!in) throw std::runtime_error("checkpoint: cannot open for reading"); char magic[4]; in.read(magic, 4); if (std::string(magic, 4) != "NCKP" || read_value<std::uint32_t>(in) != checkpoint_version) throw std::runtime_error("checkpoint: unsupported format"); const auto count = read_value<std::uint64_t>(in); const auto parameters = module.named_parameters(); if (count != parameters.size()) throw std::runtime_error("checkpoint: parameter count mismatch");
-    for (auto item : parameters) { if (read_string(in) != item.name) throw std::runtime_error("checkpoint: parameter name mismatch"); const auto rank = read_value<std::uint64_t>(in); if (rank != item.tensor.shape().size()) throw std::runtime_error("checkpoint: rank mismatch"); for (std::size_t d = 0; d < rank; ++d) if (read_value<std::uint64_t>(in) != item.tensor.shape()[d]) throw std::runtime_error("checkpoint: shape mismatch"); auto values = read_vector(in); if (values.size() != item.tensor.numel()) throw std::runtime_error("checkpoint: parameter size mismatch"); item.tensor.data() = std::move(values); }
-    const bool has_optimizer = read_value<std::uint8_t>(in) != 0; if (has_optimizer) { if (!optimizer) throw std::runtime_error("checkpoint: optimizer state present but no optimizer supplied"); const auto step = read_value<std::uint64_t>(in); std::vector<AdamW::State> states; for (std::size_t i = 0; i < parameters.size(); ++i) states.push_back({read_vector(in), read_vector(in)}); optimizer->load_states(std::move(states), step); }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("checkpoint: cannot open for reading");
+    char magic[4]{};
+    in.read(magic, 4);
+    if (!in || std::string(magic, 4) != "NCKP" || read_value<std::uint32_t>(in) != checkpoint_version)
+        throw std::runtime_error("checkpoint: unsupported format");
+
+    const auto count = read_value<std::uint64_t>(in);
+    auto parameters = module.named_parameters();
+    if (count != parameters.size()) throw std::runtime_error("checkpoint: parameter count mismatch");
+
+    // Parse everything into temporary storage. No model or optimizer mutation occurs here.
+    std::vector<std::vector<float>> loaded_values;
+    loaded_values.reserve(parameters.size());
+    for (const auto& item : parameters) {
+        if (read_string(in) != item.name) throw std::runtime_error("checkpoint: parameter name mismatch");
+        const auto rank = read_value<std::uint64_t>(in);
+        if (rank != item.tensor.shape().size() || rank > max_checkpoint_rank)
+            throw std::runtime_error("checkpoint: rank mismatch");
+        for (std::size_t d = 0; d < static_cast<std::size_t>(rank); ++d)
+            if (read_value<std::uint64_t>(in) != item.tensor.shape()[d])
+                throw std::runtime_error("checkpoint: shape mismatch");
+        loaded_values.push_back(read_vector(in, item.tensor.numel()));
+    }
+
+    const auto optimizer_flag = read_value<std::uint8_t>(in);
+    if (optimizer_flag > 1) throw std::runtime_error("checkpoint: invalid optimizer flag");
+    std::vector<AdamW::State> loaded_states;
+    std::uint64_t loaded_step = 0;
+    if (optimizer_flag != 0) {
+        if (!optimizer) throw std::runtime_error("checkpoint: optimizer state present but no optimizer supplied");
+        loaded_step = read_value<std::uint64_t>(in);
+        loaded_states.reserve(parameters.size());
+        for (const auto& parameter : parameters)
+            loaded_states.push_back({read_vector(in, parameter.tensor.numel()),
+                                     read_vector(in, parameter.tensor.numel())});
+    }
+
+    // Commit phase: all validation and allocations succeeded.
+    for (std::size_t index = 0; index < parameters.size(); ++index)
+        parameters[index].tensor.data() = std::move(loaded_values[index]);
+    if (optimizer_flag != 0) optimizer->load_states(std::move(loaded_states), loaded_step);
 }
 } // namespace nism

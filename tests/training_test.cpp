@@ -2,6 +2,10 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 int main() {
     const nism::Tensor x({4, 1}, {0.0f, 1.0f, 2.0f, 3.0f});
@@ -34,6 +38,49 @@ int main() {
     assert(restored_optimizer.step_count() == optimizer.step_count());
     const auto restored_prediction = restored.forward(x);
     for (std::size_t i = 0; i < prediction.numel(); ++i) assert(std::abs(prediction.data()[i] - restored_prediction.data()[i]) < 1e-6f);
+
+    const std::string truncated_checkpoint = "build/training-test-truncated.nckp";
+    {
+        std::ifstream input(checkpoint, std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(input)), {});
+        assert(bytes.size() > 1);
+        bytes.pop_back();
+        std::ofstream output(truncated_checkpoint, std::ios::binary);
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    nism::Linear transactional_target(1, 1);
+    const auto before_failure = transactional_target.named_parameters();
+    bool truncated_failed = false;
+    try {
+        nism::load_checkpoint(truncated_checkpoint, transactional_target);
+    } catch (const std::exception&) {
+        truncated_failed = true;
+    }
+    assert(truncated_failed);
+    const auto after_failure = transactional_target.named_parameters();
+    for (std::size_t parameter = 0; parameter < before_failure.size(); ++parameter)
+        assert(before_failure[parameter].tensor.data() == after_failure[parameter].tensor.data());
+    std::remove(truncated_checkpoint.c_str());
+
+    const std::string malicious_checkpoint = "build/training-test-malicious.nckp";
+    {
+        std::ofstream output(malicious_checkpoint, std::ios::binary);
+        const std::uint32_t version = 1;
+        const std::uint64_t parameter_count = 1;
+        const std::uint64_t huge_string = 0xffffffffffffffffull;
+        output.write("NCKP", 4);
+        output.write(reinterpret_cast<const char*>(&version), sizeof(version));
+        output.write(reinterpret_cast<const char*>(&parameter_count), sizeof(parameter_count));
+        output.write(reinterpret_cast<const char*>(&huge_string), sizeof(huge_string));
+    }
+    bool malicious_failed = false;
+    try {
+        nism::load_checkpoint(malicious_checkpoint, transactional_target);
+    } catch (const std::exception&) {
+        malicious_failed = true;
+    }
+    assert(malicious_failed);
+    std::remove(malicious_checkpoint.c_str());
     std::remove(checkpoint.c_str());
 
     nism::Sequential network;

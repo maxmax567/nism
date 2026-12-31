@@ -25,6 +25,9 @@ public:
     // Runs one teacher-forced hierarchical update entirely on CUDA.
     [[nodiscard]] float train_step(const Tensor& token_ids, const Tensor& targets,
                                    const Stream* stream = nullptr);
+    [[nodiscard]] float train_step_microbatched(const Tensor& token_ids, const Tensor& targets,
+                                                std::size_t microbatch_size,
+                                                const Stream* stream = nullptr);
     void sync_to_host(HierarchicalLanguageModel& model,
                       const Stream* stream = nullptr) const;
     [[nodiscard]] const std::vector<std::size_t>& last_main_routes() const noexcept {
@@ -56,6 +59,12 @@ private:
     std::unique_ptr<CudaAdamW> optimizer_;
     std::size_t vocabulary_size_ = 0;
     std::size_t embedding_dimension_ = 0;
+
+    [[nodiscard]] float train_step_single(
+        const Tensor& token_ids, const Tensor& targets,
+        std::vector<CudaTensor>* gradient_accumulator, float gradient_weight,
+        bool apply_update,
+        const Stream* stream);
 };
 
 } // namespace nism::cuda_runtime

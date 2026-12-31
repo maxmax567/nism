@@ -106,6 +106,8 @@ void batched_softmax_backward(const CudaTensor& probabilities,
 
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs,
                const Stream* stream = nullptr);
+CudaTensor clone(const CudaTensor& input, const Stream* stream = nullptr);
+CudaTensor scale(const CudaTensor& input, float factor, const Stream* stream = nullptr);
 
 CudaTensor swiglu(const CudaTensor& gate, const CudaTensor& value,
                   const Stream* stream = nullptr);

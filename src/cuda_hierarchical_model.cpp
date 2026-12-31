@@ -1,5 +1,6 @@
 #include "nism/cuda_hierarchical_model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -122,6 +123,53 @@ CudaHierarchicalLanguageModel::CudaHierarchicalLanguageModel(
 
 float CudaHierarchicalLanguageModel::train_step(const Tensor& token_ids, const Tensor& targets,
                                                 const Stream* stream) {
+    return train_step_single(token_ids, targets, nullptr, 1.0f, true, stream);
+}
+
+float CudaHierarchicalLanguageModel::train_step_microbatched(
+    const Tensor& token_ids, const Tensor& targets, std::size_t microbatch_size,
+    const Stream* stream) {
+    if (token_ids.shape().size() != 2 || targets.shape() != token_ids.shape())
+        throw std::invalid_argument("nism cuda: microbatch train_step expects [B,T]");
+    if (microbatch_size == 0)
+        throw std::invalid_argument("nism cuda: microbatch size must be positive");
+    const auto batch = token_ids.shape()[0];
+    const auto sequence = token_ids.shape()[1];
+    std::vector<CudaTensor> accumulated_gradients;
+    float total_loss = 0.0f;
+    std::size_t microbatches = 0;
+    for (std::size_t begin = 0; begin < batch; begin += microbatch_size) {
+        const auto count = std::min(microbatch_size, batch - begin);
+        std::vector<float> input_values(count * sequence);
+        std::vector<float> target_values(count * sequence);
+        for (std::size_t row = 0; row < count; ++row) {
+            std::copy_n(token_ids.data().begin() + (begin + row) * sequence,
+                        sequence, input_values.begin() + row * sequence);
+            std::copy_n(targets.data().begin() + (begin + row) * sequence,
+                        sequence, target_values.begin() + row * sequence);
+        }
+        total_loss += train_step_single(
+            Tensor({count, sequence}, std::move(input_values)),
+            Tensor({count, sequence}, std::move(target_values)),
+            &accumulated_gradients, static_cast<float>(count) / static_cast<float>(batch),
+            false, stream);
+        ++microbatches;
+    }
+    if (microbatches == 0) throw std::invalid_argument("nism cuda: empty microbatch input");
+    std::vector<const CudaTensor*> gradients;
+    gradients.reserve(accumulated_gradients.size());
+    for (auto& gradient : accumulated_gradients) {
+        gradients.push_back(&gradient);
+    }
+    optimizer_->step(gradients, stream);
+    return total_loss / static_cast<float>(microbatches);
+}
+
+float CudaHierarchicalLanguageModel::train_step_single(
+    const Tensor& token_ids, const Tensor& targets,
+    std::vector<CudaTensor>* gradient_accumulator, float gradient_weight,
+    bool apply_update,
+    const Stream* stream) {
     if (token_ids.shape().size() != 2 || targets.shape() != token_ids.shape())
         throw std::invalid_argument("nism cuda: hierarchical train_step expects token and target tensors [B,T]");
     const auto batch = token_ids.shape()[0];
@@ -276,7 +324,22 @@ float CudaHierarchicalLanguageModel::train_step(const Tensor& token_ids, const T
     bank_gradients.append(parameter_gradients);
     parameter_gradients.push_back(&head_gradients.weight);
     parameter_gradients.push_back(&head_gradients.bias);
-    optimizer_->step(parameter_gradients, stream);
+    if (gradient_accumulator) {
+        if (gradient_accumulator->empty()) {
+            gradient_accumulator->reserve(parameter_gradients.size());
+            for (const auto* gradient : parameter_gradients)
+                gradient_accumulator->push_back(scale(*gradient, gradient_weight, stream));
+        } else {
+            if (gradient_accumulator->size() != parameter_gradients.size())
+                throw std::logic_error("nism cuda: gradient accumulator parameter mismatch");
+            for (std::size_t index = 0; index < parameter_gradients.size(); ++index) {
+                auto weighted = scale(*parameter_gradients[index], gradient_weight, stream);
+                (*gradient_accumulator)[index] = add((*gradient_accumulator)[index], weighted, stream);
+            }
+        }
+    } else if (apply_update) {
+        optimizer_->step(parameter_gradients, stream);
+    }
     return loss;
 }
 

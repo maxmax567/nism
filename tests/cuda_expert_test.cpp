@@ -195,6 +195,13 @@ int main() {
     assert(cuda_trainable.last_main_routes().size() == train_tokens.numel());
     assert(cuda_trainable.last_language_routes().size() == train_tokens.numel());
 
+    const float micro_first = cuda_trainable.train_step_microbatched(train_tokens, train_tokens, 1);
+    const float micro_last = cuda_trainable.train_step_microbatched(train_tokens, train_tokens, 1);
+    std::cout << "cuda-expert-test: microbatch_loss_first=" << micro_first
+              << " microbatch_loss_last=" << micro_last << "\n";
+    assert(std::isfinite(micro_first) && std::isfinite(micro_last));
+    assert(micro_last <= micro_first);
+
     cuda_trainable.sync_to_host(trainable);
     const auto synced_cpu_logits = trainable.forward_batched(train_tokens);
     const auto synced_gpu_logits = cuda_trainable.forward(train_tokens);

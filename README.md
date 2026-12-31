@@ -74,7 +74,7 @@ The percentages below are engineering progress estimates. A component is marked 
 | Tiny hierarchical CUDA training | 35% | `train_step()` path exists; decreasing-loss validation remains |
 | RAM/VRAM expert movement | 20% | Host-side placement policy exists; physical transfers pending |
 | Expert LRU cache, streams and prefetch | 0% | Planned optimization phase |
-| CUDA checkpointing and accumulation | 45% | Host-side checkpointing, transactional saves and Trainer accumulation are available; CUDA optimizer state pending |
+| CUDA checkpointing and accumulation | 60% | Transactional checkpoints, GPU gradient accumulation and hierarchical microbatching are implemented; RTX 3060 validation pending |
 | AMD GPU backend | 0% | Planned after CUDA stabilization |
 | Intel GPU backend | 0% | Future backend |
 | Apple GPU backend | 0% | Future Metal-based backend |

@@ -47,6 +47,10 @@ __global__ void add_kernel(const float* lhs, const float* rhs, float* output, in
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < total) output[index] = lhs[index] + rhs[index];
 }
+__global__ void scale_kernel(const float* input, float* output, float factor, int total) {
+    const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < total) output[index] = input[index] * factor;
+}
 __global__ void select_expert_rows_kernel(const float* expert_output, const float* routes,
                                           float* output, int tokens, int dimension,
                                           int expert_index) {
@@ -447,6 +451,20 @@ void batched_softmax_backward(const CudaTensor& probabilities, const CudaTensor&
         static_cast<float*>(grad_logits.data()), rows, cols);
     check(cudaGetLastError());
     if (stream) stream->synchronize();
+}
+CudaTensor clone(const CudaTensor& input, const Stream* stream) {
+    CudaTensor output(input.shape());
+    check(cudaMemcpyAsync(output.data(), input.data(), input.numel() * sizeof(float),
+                          cudaMemcpyDeviceToDevice, native_stream(stream)));
+    if (stream) stream->synchronize();
+    return output;
+}
+CudaTensor scale(const CudaTensor& input, float factor, const Stream* stream) {
+    CudaTensor output(input.shape());
+    scale_kernel<<<(static_cast<int>(input.numel()) + 255) / 256, 256, 0, native_stream(stream)>>>(
+        static_cast<const float*>(input.data()), static_cast<float*>(output.data()), factor,
+        static_cast<int>(input.numel()));
+    check(cudaGetLastError()); if (stream) stream->synchronize(); return output;
 }
 CudaTensor add(const CudaTensor& lhs, const CudaTensor& rhs, const Stream* stream) {
     if (lhs.shape() != rhs.shape()) throw std::invalid_argument("nism cuda: add shape mismatch"); CudaTensor output(lhs.shape());

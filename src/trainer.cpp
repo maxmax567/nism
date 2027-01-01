@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -15,6 +16,7 @@ Tensor Trainer::batch_loss(const LanguageBatch& batch, bool include_auxiliary_lo
             model_.forward_batched(batch.inputs), batch.targets, batch.attention_mask);
         if (include_auxiliary_loss && config_.auxiliary_loss_weight != 0.0f)
             loss = loss + model_.auxiliary_loss() * config_.auxiliary_loss_weight;
+        if (!std::isfinite(loss.item())) throw std::runtime_error("Trainer: non-finite batch loss");
         return loss;
     }
     Tensor total;
@@ -29,7 +31,9 @@ Tensor Trainer::batch_loss(const LanguageBatch& batch, bool include_auxiliary_lo
             loss = loss + model_.auxiliary_loss() * config_.auxiliary_loss_weight;
         total = total.defined() ? total + loss : loss;
     }
-    return total.defined() ? total * (1.0f / static_cast<float>(batch.lengths.size())) : Tensor::scalar(0.0f);
+    auto result = total.defined() ? total * (1.0f / static_cast<float>(batch.lengths.size())) : Tensor::scalar(0.0f);
+    if (!std::isfinite(result.item())) throw std::runtime_error("Trainer: non-finite batch loss");
+    return result;
 }
 
 void Trainer::clip_gradients() {
@@ -47,6 +51,9 @@ void Trainer::scale_gradients(float scale) {
 TrainStats Trainer::fit(BatchLoader& loader) {
     if (config_.gradient_accumulation_steps == 0)
         throw std::invalid_argument("Trainer: gradient_accumulation_steps must be positive");
+    std::unique_ptr<PrefetchBatchLoader> prefetched;
+    if (config_.prefetch_batches != 0)
+        prefetched = std::make_unique<PrefetchBatchLoader>(loader, config_.prefetch_batches);
     TrainStats stats; float total_loss = 0.0f; std::size_t accumulated = 0;
     optimizer_.zero_grad();
     const auto apply_accumulated = [&]() {
@@ -58,14 +65,19 @@ TrainStats Trainer::fit(BatchLoader& loader) {
         accumulated = 0;
     };
     for (std::size_t epoch = 0; epoch < config_.epochs; ++epoch) {
-        loader.reset();
-        while (loader.has_next()) {
+        if (prefetched) {
+            if (epoch != 0) prefetched->reset();
+        } else {
+            loader.reset();
+        }
+        while (prefetched ? prefetched->has_next() : loader.has_next()) {
             if (config_.max_steps != 0 && stats.steps >= config_.max_steps) {
                 apply_accumulated();
                 stats.mean_loss = stats.steps == 0 ? 0.0f : total_loss / static_cast<float>(stats.steps);
                 return stats;
             }
-            auto batch = loader.next(); auto loss = batch_loss(batch, true); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
+            auto batch = prefetched ? prefetched->next() : loader.next();
+            auto loss = batch_loss(batch, true); stats.last_loss = loss.item(); total_loss += stats.last_loss; ++stats.steps;
             loss.backward(accumulated != 0);
             ++accumulated;
             if (accumulated == config_.gradient_accumulation_steps) apply_accumulated();
@@ -78,8 +90,16 @@ TrainStats Trainer::fit(BatchLoader& loader) {
 }
 
 float Trainer::evaluate(BatchLoader& loader) {
-    loader.reset(); float total = 0.0f; std::size_t count = 0;
-    while (loader.has_next()) { auto batch = loader.next(); auto loss = batch_loss(batch, false); total += loss.item(); ++count; }
+    std::unique_ptr<PrefetchBatchLoader> prefetched;
+    if (config_.prefetch_batches != 0)
+        prefetched = std::make_unique<PrefetchBatchLoader>(loader, config_.prefetch_batches);
+    else
+        loader.reset();
+    float total = 0.0f; std::size_t count = 0;
+    while (prefetched ? prefetched->has_next() : loader.has_next()) {
+        auto batch = prefetched ? prefetched->next() : loader.next();
+        auto loss = batch_loss(batch, false); total += loss.item(); ++count;
+    }
     return count == 0 ? 0.0f : total / static_cast<float>(count);
 }
 

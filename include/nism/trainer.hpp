@@ -17,6 +17,7 @@ struct TrainConfig {
     std::size_t gradient_accumulation_steps = 1;
     float auxiliary_loss_weight = 0.01f;
     std::string checkpoint_prefix = "build/nism-checkpoint";
+    std::size_t prefetch_batches = 0;
 };
 
 struct TrainStats {

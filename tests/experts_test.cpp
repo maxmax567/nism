@@ -49,6 +49,7 @@ int main() {
         if (parameter.name.rfind("router.", 0) == 0) for (const auto value : parameter.tensor.grad()) router_gradient += std::abs(value);
     }
     assert(router_gradient > 0.0f);
+    for (auto& parameter : bank.named_parameters()) parameter.tensor.zero_grad();
     bank.set_routing_mode(nism::RoutingMode::Top1);
     input.zero_grad();
     output = bank.forward(input);
@@ -61,6 +62,10 @@ int main() {
     assert(bank.placement_policy().usage()[0].cpu_dispatches > 0);
     auto top1_loss = nism::mean_squared_error(output, nism::Tensor::zeros({6, 4}));
     top1_loss.backward();
+    float top1_output_router_gradient = 0.0f;
+    for (const auto& parameter : bank.named_parameters()) if (parameter.name.rfind("router.", 0) == 0)
+        for (const auto value : parameter.tensor.grad()) top1_output_router_gradient += std::abs(value);
+    assert(top1_output_router_gradient == 0.0f);
     float input_gradient = 0.0f;
     for (const auto value : input.grad()) input_gradient += std::abs(value);
     assert(input_gradient > 0.0f);
@@ -82,5 +87,10 @@ int main() {
     assert(bank.last_fallback_tokens() == 3);
     const auto fallback_counts = bank.token_counts();
     assert(fallback_counts[0] == 3 && fallback_counts[1] == 3 && fallback_counts[2] == 0);
+    nism::sum_all(bank.load_balance_loss()).backward();
+    float top1_aux_router_gradient = 0.0f;
+    for (const auto& parameter : bank.named_parameters()) if (parameter.name.rfind("router.", 0) == 0)
+        for (const auto value : parameter.tensor.grad()) top1_aux_router_gradient += std::abs(value);
+    assert(top1_aux_router_gradient > 0.0f);
     return 0;
 }

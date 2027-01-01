@@ -1,15 +1,18 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O3 -Wall -Wextra -Wpedantic
+CXXFLAGS += -pthread
 NATIVE ?= 0
-OPENMP ?= 0
+OPENMP ?= 1
 ifeq ($(NATIVE),1)
 CXXFLAGS += -march=native
 endif
 ifeq ($(OPENMP),1)
 CXXFLAGS += -fopenmp
+BUILD ?= build/openmp
+else
+BUILD ?= build
 endif
 CPPFLAGS := -Iinclude
-BUILD := build
 IMGUI_DIR := third_party/imgui
 
 CORE_OBJ := $(BUILD)/core.o
@@ -36,7 +39,7 @@ RISCV_CXX ?= riscv64-linux-gnu-g++
 
 .PHONY: all clean test imgui cuda cuda-test riscv
 
-all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
+all: $(BUILD)/nism-info $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/tensor-gemm-test $(BUILD)/trainer-test $(BUILD)/trainer-validation-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/train-linear $(BUILD)/train-language-model $(BUILD)/train-pseudo-expert $(BUILD)/train-autoregressive-expert $(BUILD)/train-wikipedia-cpu $(BUILD)/train-single-expert $(BUILD)/train-hierarchical $(BUILD)/nism-studio
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -110,7 +113,13 @@ $(BUILD)/hierarchical-model-test: tests/hierarchical_model_test.cpp $(HIERARCHIC
 $(BUILD)/data-test: tests/data_test.cpp $(DATA_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
+$(BUILD)/tensor-gemm-test: tests/tensor_gemm_test.cpp $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
 $(BUILD)/trainer-test: tests/trainer_test.cpp $(TRAINER_OBJ) $(DATA_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/trainer-validation-test: tests/trainer_validation_test.cpp $(TRAINER_OBJ) $(DATA_OBJ) $(LANGUAGE_MODEL_OBJ) $(TRAINING_OBJ) $(TENSOR_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@
 
 $(BUILD)/riscv-backend-test: tests/riscv_backend_test.cpp $(RISCV_OBJ) | $(BUILD)
@@ -158,7 +167,7 @@ $(BUILD)/nism-studio: apps/nism-studio/src/main.cpp $(STUDIO_OBJ) $(STUDIO_UI_OB
 $(BUILD)/studio-execution-test: apps/nism-studio/src/execution_test.cpp $(STUDIO_EXEC_OBJ) $(STUDIO_OBJ) | $(BUILD)
 	$(CXX) $(CPPFLAGS) -Iapps/nism-studio/include $(CXXFLAGS) $^ -o $@
 
-test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/trainer-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
+test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/freeze-test $(BUILD)/language-model-test $(BUILD)/hierarchical-model-test $(BUILD)/data-test $(BUILD)/tensor-gemm-test $(BUILD)/trainer-test $(BUILD)/trainer-validation-test $(BUILD)/riscv-backend-test $(BUILD)/experts-test $(BUILD)/expert-cell-model-test $(BUILD)/nism-studio $(BUILD)/studio-execution-test
 	$(BUILD)/core-test
 	$(BUILD)/nixprt-test
 	$(BUILD)/training-test
@@ -166,7 +175,9 @@ test: $(BUILD)/core-test $(BUILD)/nixprt-test $(BUILD)/training-test $(BUILD)/fr
 	$(BUILD)/language-model-test
 	$(BUILD)/hierarchical-model-test
 	$(BUILD)/data-test
+	$(BUILD)/tensor-gemm-test
 	$(BUILD)/trainer-test
+	$(BUILD)/trainer-validation-test
 	$(BUILD)/riscv-backend-test
 	$(BUILD)/experts-test
 	$(BUILD)/expert-cell-model-test

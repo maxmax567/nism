@@ -39,6 +39,26 @@ int main() {
     assert(tail.lengths[0] == 2 && tail.attention_mask.data()[1] == 1.0f);
     assert(!tail_loader.has_next());
 
+    nism::BatchLoader sync_loader({{9, 8, 7, 6, 5, 4, 3, 2, 1}}, 2, 3, 0);
+    nism::BatchLoader source_loader({{9, 8, 7, 6, 5, 4, 3, 2, 1}}, 2, 3, 0);
+    nism::PrefetchBatchLoader prefetched(source_loader, 2);
+    while (sync_loader.has_next()) {
+        assert(prefetched.has_next());
+        const auto expected = sync_loader.next();
+        const auto actual = prefetched.next();
+        assert(actual.inputs.shape() == expected.inputs.shape());
+        assert(actual.targets.shape() == expected.targets.shape());
+        assert(actual.attention_mask.shape() == expected.attention_mask.shape());
+        assert(actual.inputs.data() == expected.inputs.data());
+        assert(actual.targets.data() == expected.targets.data());
+        assert(actual.attention_mask.data() == expected.attention_mask.data());
+        assert(actual.lengths == expected.lengths);
+    }
+    assert(!prefetched.has_next());
+    prefetched.reset();
+    assert(prefetched.has_next());
+    assert(prefetched.next().inputs.data()[0] == 9.0f);
+
     nism::Tensor no_grad_tensor({2}, {1.0f, 2.0f});
     assert(no_grad_tensor.grad().size() == 2);
     assert(no_grad_tensor.grad()[0] == 0.0f && no_grad_tensor.grad()[1] == 0.0f);

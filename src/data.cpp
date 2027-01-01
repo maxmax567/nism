@@ -119,6 +119,89 @@ LanguageBatch BatchLoader::next() {
             Tensor({rows, width}, std::move(mask)), std::move(lengths)};
 }
 
+PrefetchBatchLoader::PrefetchBatchLoader(BatchLoader& loader, std::size_t queue_depth)
+    : loader_(loader), queue_depth_(queue_depth) {
+    if (queue_depth_ == 0) throw std::invalid_argument("PrefetchBatchLoader: queue_depth must be positive");
+    loader_.reset();
+    worker_ = std::thread(&PrefetchBatchLoader::produce, this);
+}
+
+PrefetchBatchLoader::~PrefetchBatchLoader() { stop_worker(); }
+
+void PrefetchBatchLoader::stop_worker() noexcept {
+    {
+        std::lock_guard lock(mutex_);
+        stopping_ = true;
+    }
+    condition_.notify_all();
+    if (worker_.joinable()) worker_.join();
+}
+
+void PrefetchBatchLoader::reset() {
+    stop_worker();
+    {
+        std::lock_guard lock(mutex_);
+        queue_.clear();
+        worker_error_ = nullptr;
+        stopping_ = false;
+        done_ = false;
+    }
+    loader_.reset();
+    worker_ = std::thread(&PrefetchBatchLoader::produce, this);
+}
+
+bool PrefetchBatchLoader::has_next() const {
+    std::unique_lock lock(mutex_);
+    condition_.wait(lock, [this] { return !queue_.empty() || done_ || worker_error_ || stopping_; });
+    if (!queue_.empty()) return true;
+    if (worker_error_) std::rethrow_exception(worker_error_);
+    return false;
+}
+
+LanguageBatch PrefetchBatchLoader::next() {
+    std::unique_lock lock(mutex_);
+    condition_.wait(lock, [this] { return !queue_.empty() || done_ || worker_error_ || stopping_; });
+    if (!queue_.empty()) {
+        auto batch = std::move(queue_.front());
+        queue_.pop_front();
+        lock.unlock();
+        condition_.notify_all();
+        return batch;
+    }
+    if (worker_error_) std::rethrow_exception(worker_error_);
+    throw std::out_of_range("PrefetchBatchLoader: no more batches");
+}
+
+void PrefetchBatchLoader::produce() {
+    while (true) {
+        {
+            std::unique_lock lock(mutex_);
+            condition_.wait(lock, [this] { return stopping_ || queue_.size() < queue_depth_; });
+            if (stopping_) return;
+        }
+
+        try {
+            if (!loader_.has_next()) {
+                std::lock_guard lock(mutex_);
+                done_ = true;
+                condition_.notify_all();
+                return;
+            }
+            auto batch = loader_.next();
+            std::lock_guard lock(mutex_);
+            if (stopping_) return;
+            queue_.push_back(std::move(batch));
+            condition_.notify_all();
+        } catch (...) {
+            std::lock_guard lock(mutex_);
+            worker_error_ = std::current_exception();
+            done_ = true;
+            condition_.notify_all();
+            return;
+        }
+    }
+}
+
 void HuggingFaceTextStream::for_each(const Callback& callback) const { const std::string command = "curl --fail --silent --show-error --location '" + url_ + "'"; FILE* pipe = popen(command.c_str(), "r"); if (!pipe) throw std::runtime_error("HuggingFaceTextStream: curl failed to start"); char buffer[8192]; std::string line; while (fgets(buffer, sizeof(buffer), pipe)) { line += buffer; if (!line.empty() && line.back() == '\n') { line.pop_back(); const auto text = json_text(line); if (!text.empty() && !callback(text)) break; line.clear(); } } const int status = pclose(pipe); if (status != 0) throw std::runtime_error("HuggingFaceTextStream: curl returned an error"); }
 std::string HuggingFaceTextStream::rows_url(const std::string& dataset, const std::string& config, const std::string& split, std::size_t offset, std::size_t length) { return "https://datasets-server.huggingface.co/rows?dataset=" + dataset + "&config=" + config + "&split=" + split + "&offset=" + std::to_string(offset) + "&length=" + std::to_string(length); }
 

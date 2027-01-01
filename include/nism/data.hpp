@@ -3,9 +3,14 @@
 #include "nism/tensor.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <condition_variable>
+#include <deque>
+#include <exception>
 #include <functional>
 #include <istream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -60,6 +65,34 @@ private:
     std::size_t cursor_ = 0;
     std::size_t sequence_index_ = 0;
     std::size_t token_index_ = 0;
+};
+
+// Prefetches CPU-side batch construction on a bounded background queue.
+// The wrapped BatchLoader must not be accessed directly while this wrapper lives.
+class PrefetchBatchLoader {
+public:
+    explicit PrefetchBatchLoader(BatchLoader& loader, std::size_t queue_depth = 2);
+    ~PrefetchBatchLoader();
+    PrefetchBatchLoader(const PrefetchBatchLoader&) = delete;
+    PrefetchBatchLoader& operator=(const PrefetchBatchLoader&) = delete;
+
+    void reset();
+    [[nodiscard]] bool has_next() const;
+    LanguageBatch next();
+
+private:
+    void stop_worker() noexcept;
+    void produce();
+
+    BatchLoader& loader_;
+    const std::size_t queue_depth_;
+    mutable std::mutex mutex_;
+    mutable std::condition_variable condition_;
+    std::deque<LanguageBatch> queue_;
+    std::thread worker_;
+    std::exception_ptr worker_error_;
+    bool stopping_ = false;
+    bool done_ = false;
 };
 
 class HuggingFaceTextStream {
